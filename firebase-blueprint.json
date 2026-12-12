@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and app settings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["bn", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Merchant shop or personal business profile owned by user",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "defaultBusiness": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "qrToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "defaultBusiness", "discoverable", "qrToken", "createdAt", "updatedAt"]
+    },
+    "Party": {
+      "title": "Party",
+      "description": "Customer, supplier, or linked shop contact",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "note": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER", "LINKED_SHOP"] },
+        "counterpartyUid": { "type": "string" },
+        "linkedShopId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "name", "partyType", "createdAt", "updatedAt"]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Private offline-synced shopkeeper or personal ledger transaction in integer paisa",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "partyId": { "type": "string" },
+        "txType": {
+          "type": "string",
+          "enum": ["CREDIT_SALE", "CASH_SALE", "CASH_RECEIVED", "SUPPLIER_PAYMENT", "PURCHASE", "OTHER_INCOME", "OTHER_EXPENSE"]
+        },
+        "amountPaisa": { "type": "integer" },
+        "paidPaisa": { "type": "integer" },
+        "duePaisa": { "type": "integer" },
+        "txDateEpochMs": { "type": "integer" },
+        "note": { "type": "string" },
+        "productSummary": { "type": "string" },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "txType", "amountPaisa", "paidPaisa", "duePaisa", "txDateEpochMs", "version", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory product with integer paisa buy/sell prices",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "unit": { "type": "string" },
+        "buyPricePaisa": { "type": "integer" },
+        "sellPricePaisa": { "type": "integer" },
+        "stockQty": { "type": "integer" },
+        "lowStockThreshold": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "name", "unit", "buyPricePaisa", "sellPricePaisa", "stockQty", "lowStockThreshold", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Stock in or out movement record",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "productId": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["IN", "OUT"] },
+        "qtyDelta": { "type": "integer" },
+        "note": { "type": "string" },
+        "occurredAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "productId", "movementType", "qtyDelta", "occurredAtEpochMs", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable edit and approval audit trail",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "targetUuid": { "type": "string" },
+        "entityType": { "type": "string", "enum": ["LEDGER_TX", "SHARED_TX", "PARTY", "PRODUCT"] },
+        "action": { "type": "string" },
+        "previousSummary": { "type": "string" },
+        "newSummary": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "occurredAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "targetUuid", "entityType", "action", "previousSummary", "newSummary", "actorUid", "occurredAtEpochMs", "createdAt"]
+    },
+    "ShopDirectoryEntry": {
+      "title": "ShopDirectoryEntry",
+      "description": "Opt-in public shop directory record for phone and QR lookup",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "phoneNormalized": { "type": "string" },
+        "address": { "type": "string" },
+        "qrToken": { "type": "string" },
+        "discoverable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "shopName", "phoneNormalized", "qrToken", "discoverable", "createdAt", "updatedAt"]
+    },
+    "SharedTransaction": {
+      "title": "SharedTransaction",
+      "description": "Canonical two-party transaction preventing duplicate ledgers",
+      "type": "object",
+      "properties": {
+        "merchantUid": { "type": "string" },
+        "merchantBusinessId": { "type": "string" },
+        "merchantName": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "entryDirection": { "type": "string", "enum": ["CREDIT_PURCHASE", "PAYMENT_MADE"] },
+        "amountPaisa": { "type": "integer" },
+        "paidPaisa": { "type": "integer" },
+        "itemDescription": { "type": "string" },
+        "note": { "type": "string" },
+        "txDateEpochMs": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "EDIT_PENDING", "CANCELLED"]
+        },
+        "proposedAmountPaisa": { "type": "integer" },
+        "proposedPaidPaisa": { "type": "integer" },
+        "proposedNote": { "type": "string" },
+        "editProposedByUid": { "type": "string" },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantUid",
+        "merchantBusinessId",
+        "merchantName",
+        "customerUid",
+        "customerName",
+        "createdByUid",
+        "entryDirection",
+        "amountPaisa",
+        "paidPaisa",
+        "txDateEpochMs",
+        "status",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account metadata"
+    },
+    "/users/{userId}/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "User's businesses and shops"
+    },
+    "/users/{userId}/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/Party" },
+      "description": "User's customers, suppliers, and linked shops"
+    },
+    "/users/{userId}/ledger_transactions/{txUuid}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "User's private ledger transactions"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "User's inventory products"
+    },
+    "/users/{userId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "User's stock in/out history"
+    },
+    "/users/{userId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "User's immutable edit/approval audit logs"
+    },
+    "/shop_directory/{shopId}": {
+      "schema": { "$ref": "#/entities/ShopDirectoryEntry" },
+      "description": "Opt-in shop discovery directory for phone and QR lookup"
+    },
+    "/shared_transactions/{txUuid}": {
+      "schema": { "$ref": "#/entities/SharedTransaction" },
+      "description": "Canonical two-party shared transactions between merchant and customer"
+    }
+  }
+}

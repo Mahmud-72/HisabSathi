@@ -1,0 +1,249 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.LocalStrings
+import com.example.core.i18n.MoneyFormatter
+import com.example.data.local.PartyType
+import com.example.ui.theme.LocalHisabColors
+import com.example.ui.viewmodel.HisabUiState
+
+@Composable
+fun DenaPaonaScreen(
+    state: HisabUiState,
+    onOpenPartyLedger: (String) -> Unit,
+    onOpenAddParty: (PartyType) -> Unit
+) {
+    val strings = LocalStrings.current
+    val hisabColors = LocalHisabColors.current
+    val lang = state.preferences.language
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val targetType = when (selectedTab) {
+        0 -> PartyType.CUSTOMER
+        1 -> PartyType.SUPPLIER
+        else -> PartyType.LINKED_SHOP
+    }
+
+    val filtered = remember(state.partyBalances, selectedTab, searchQuery) {
+        state.partyBalances
+            .filter { PartyType.safeParse(it.party.partyType) == targetType }
+            .filter {
+                if (searchQuery.isBlank()) true
+                else {
+                    it.party.name.contains(searchQuery, ignoreCase = true) ||
+                        (it.party.phone?.contains(searchQuery, ignoreCase = true) == true)
+                }
+            }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            placeholder = { Text(strings.searchHint) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("party_search_input")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                label = { Text(strings.customers) },
+                modifier = Modifier.testTag("tab_customers")
+            )
+            FilterChip(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                label = { Text(strings.suppliers) },
+                modifier = Modifier.testTag("tab_suppliers")
+            )
+            FilterChip(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                label = { Text(strings.linkedShops) },
+                modifier = Modifier.testTag("tab_linked_shops")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { onOpenAddParty(if (selectedTab == 1) PartyType.SUPPLIER else PartyType.CUSTOMER) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("btn_add_contact")
+            ) {
+                Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(strings.addCustomerSupplier, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            OutlinedButton(
+                onClick = { onOpenAddParty(PartyType.LINKED_SHOP) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("btn_link_shop")
+            ) {
+                Icon(Icons.Rounded.Storefront, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(strings.linkShopByPhoneOrQr, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (filtered.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, hisabColors.cardBorder),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (lang == AppLanguage.BN)
+                                "এই তালিকায় এখনো কোনো নাম নেই। উপরের বোতামে চাপ দিয়ে যোগ করুন।"
+                            else
+                                "No contacts in this list yet. Tap above to add one.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                }
+            } else {
+                items(filtered, key = { it.party.id }) { summary ->
+                    val net = summary.receivablePaisa - summary.payablePaisa
+                    val amountLabel = when {
+                        net > 0L -> "${strings.myReceivable}: ${MoneyFormatter.formatPaisa(net, lang)}"
+                        net < 0L -> "${strings.myPayable}: ${MoneyFormatter.formatPaisa(-net, lang)}"
+                        else -> MoneyFormatter.formatPaisa(0L, lang)
+                    }
+                    val amountColor = when {
+                        net > 0L -> hisabColors.receivable
+                        net < 0L -> hisabColors.payable
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, hisabColors.cardBorder),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenPartyLedger(summary.party.id) }
+                            .testTag("party_card_${summary.party.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = summary.party.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!summary.party.phone.isNullOrBlank()) {
+                                    Text(
+                                        text = summary.party.phone,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (summary.pendingSharedCount > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Surface(
+                                        color = hisabColors.pendingContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${strings.statusPending}: ${summary.pendingSharedCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = hisabColors.onPendingContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = amountLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = amountColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

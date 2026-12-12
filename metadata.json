@@ -1,0 +1,6 @@
+{
+  "name": "হিসাবসাথী",
+  "description": "বাংলাদেশের দোকানদার, ক্ষুদ্র ব্যবসায়ী ও ক্রেতাদের জন্য অফলাইন-প্রথম ও দ্বি-পক্ষীয় অনুমোদনভিত্তিক আধুনিক হিসাবখাতা অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

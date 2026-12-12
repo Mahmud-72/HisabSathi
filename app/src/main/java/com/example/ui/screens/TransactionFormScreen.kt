@@ -1,0 +1,678 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.LocalStrings
+import com.example.core.i18n.MoneyFormatter
+import com.example.data.local.LedgerTxType
+import com.example.data.local.PartyEntity
+import com.example.data.local.PartyType
+import com.example.data.local.ProductEntity
+import com.example.data.local.SharedTxDirection
+import com.example.ui.theme.LocalHisabColors
+import com.example.ui.viewmodel.HisabUiState
+import kotlin.math.max
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TransactionFormScreen(
+    state: HisabUiState,
+    initialPartyId: String?,
+    initialType: String,
+    initialSharedMode: Boolean,
+    onBack: () -> Unit,
+    onOpenLinkShop: () -> Unit,
+    onOpenAddParty: (PartyType) -> Unit,
+    onSaveLedgerTx: (
+        partyId: String?,
+        txType: LedgerTxType,
+        amountPaisa: Long,
+        paidPaisa: Long,
+        txDateEpochMs: Long,
+        note: String?,
+        productSummary: String?,
+        linkedProductId: String?,
+        stockQtyDelta: Long
+    ) -> Unit,
+    onSaveSharedRequest: (
+        party: PartyEntity,
+        direction: SharedTxDirection,
+        amountPaisa: Long,
+        paidPaisa: Long,
+        itemDescription: String?,
+        note: String?,
+        txDateEpochMs: Long
+    ) -> Unit
+) {
+    val strings = LocalStrings.current
+    val hisabColors = LocalHisabColors.current
+    val lang = state.preferences.language
+
+    BackHandler(onBack = onBack)
+
+    val activeBizId = state.activeBusiness?.id ?: ""
+    val initialParty = remember(initialPartyId, state.parties) {
+        state.parties.firstOrNull { it.id == initialPartyId }
+    }
+
+    var isSharedMode by remember(initialSharedMode, initialParty) {
+        mutableStateOf(
+            initialSharedMode ||
+                (initialParty != null && PartyType.safeParse(initialParty.partyType) == PartyType.LINKED_SHOP)
+        )
+    }
+
+    var selectedLedgerType by remember(initialType) {
+        mutableStateOf(LedgerTxType.safeParse(initialType))
+    }
+    var selectedSharedDirection by remember {
+        mutableStateOf(SharedTxDirection.CREDIT_PURCHASE)
+    }
+    var selectedParty by remember(initialPartyId, state.parties) {
+        mutableStateOf(initialParty)
+    }
+    var selectedProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var stockQtyInput by remember { mutableStateOf("1") }
+
+    var amountInput by remember { mutableStateOf("") }
+    var paidInput by remember { mutableStateOf("") }
+    var itemDescInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf("") }
+    var txDateMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    var showPartyDropdown by remember { mutableStateOf(false) }
+    var showProductDropdown by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val availableParties = remember(state.parties, activeBizId, isSharedMode) {
+        if (isSharedMode) {
+            state.parties.filter {
+                PartyType.safeParse(it.partyType) == PartyType.LINKED_SHOP ||
+                    (it.businessId == activeBizId && !it.counterpartyUid.isNullOrBlank())
+            }
+        } else {
+            state.parties.filter {
+                it.businessId == activeBizId && PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP
+            }
+        }
+    }
+
+    val businessProducts = remember(state.products, activeBizId) {
+        state.products.filter { it.businessId == activeBizId }
+    }
+
+    val parsedAmountPaisa = MoneyFormatter.parseTakaToPaisa(amountInput) ?: 0L
+    val parsedPaidPaisa = if (
+        !isSharedMode && (
+            selectedLedgerType == LedgerTxType.CASH_SALE ||
+                selectedLedgerType == LedgerTxType.CASH_RECEIVED ||
+                selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT ||
+                selectedLedgerType == LedgerTxType.OTHER_INCOME ||
+                selectedLedgerType == LedgerTxType.OTHER_EXPENSE
+            )
+    ) {
+        parsedAmountPaisa
+    } else if (isSharedMode && selectedSharedDirection == SharedTxDirection.PAYMENT_MADE) {
+        parsedAmountPaisa
+    } else {
+        MoneyFormatter.parseTakaToPaisa(paidInput) ?: 0L
+    }
+    val duePaisa = max(0L, parsedAmountPaisa - parsedPaidPaisa)
+
+    val supportsPartialPayment = if (isSharedMode) {
+        selectedSharedDirection == SharedTxDirection.CREDIT_PURCHASE
+    } else {
+        selectedLedgerType == LedgerTxType.CREDIT_SALE || selectedLedgerType == LedgerTxType.PURCHASE
+    }
+
+    val supportsStockSelection = !isSharedMode && (
+        selectedLedgerType == LedgerTxType.CREDIT_SALE ||
+            selectedLedgerType == LedgerTxType.CASH_SALE ||
+            selectedLedgerType == LedgerTxType.PURCHASE
+        )
+
+    val canToggleSharedForParty = selectedParty?.counterpartyUid?.isNotBlank() == true
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        if (isSharedMode) strings.shopRequest else strings.transactionFormTitle
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("tx_form_back")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.cancel)
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Mode Switch: Merchant Ledger vs Customer/Two-Party Shared Request
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, hisabColors.cardBorder),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (lang == AppLanguage.BN) "দুই পক্ষের অনুমোদনভিত্তিক এন্ট্রি" else "Two-Party Verified Entry",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (lang == AppLanguage.BN)
+                                "যুক্ত দোকান বা ক্রেতার অনুমোদনের পর উভয় দিকেই যুক্ত হবে"
+                            else
+                                "Sent for counterparty approval before updating confirmed balance",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isSharedMode,
+                        onCheckedChange = { next ->
+                            isSharedMode = next
+                            if (!canToggleSharedForParty) {
+                                selectedParty = null
+                            }
+                            validationError = null
+                        },
+                        modifier = Modifier.testTag("switch_shared_mode")
+                    )
+                }
+            }
+
+            // Transaction Type Chips
+            if (isSharedMode) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedSharedDirection == SharedTxDirection.CREDIT_PURCHASE,
+                        onClick = { selectedSharedDirection = SharedTxDirection.CREDIT_PURCHASE },
+                        label = { Text(strings.customerCreditReq) },
+                        modifier = Modifier.testTag("chip_shared_credit")
+                    )
+                    FilterChip(
+                        selected = selectedSharedDirection == SharedTxDirection.PAYMENT_MADE,
+                        onClick = { selectedSharedDirection = SharedTxDirection.PAYMENT_MADE },
+                        label = { Text(strings.customerPayReq) },
+                        modifier = Modifier.testTag("chip_shared_payment")
+                    )
+                }
+            } else {
+                val txTypes = listOf(
+                    LedgerTxType.CREDIT_SALE to strings.txCreditSale,
+                    LedgerTxType.CASH_SALE to strings.txCashSale,
+                    LedgerTxType.CASH_RECEIVED to strings.txCashReceived,
+                    LedgerTxType.SUPPLIER_PAYMENT to strings.txSupplierPayment,
+                    LedgerTxType.PURCHASE to strings.txPurchase,
+                    LedgerTxType.OTHER_INCOME to strings.txOtherIncome,
+                    LedgerTxType.OTHER_EXPENSE to strings.txOtherExpense
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    txTypes.forEach { (type, label) ->
+                        FilterChip(
+                            selected = selectedLedgerType == type,
+                            onClick = { selectedLedgerType = type },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("chip_tx_${type.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // Party Selector
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { showPartyDropdown = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("btn_select_party")
+                ) {
+                    Icon(
+                        imageVector = if (isSharedMode) Icons.Rounded.Storefront else Icons.Rounded.Person,
+                        contentDescription = null
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = selectedParty?.let {
+                            val phoneSuffix = if (!it.phone.isNullOrBlank()) " (${it.phone})" else ""
+                            "${it.name}$phoneSuffix"
+                        } ?: if (isSharedMode) {
+                            if (lang == AppLanguage.BN) "যুক্ত দোকান বা ক্রেতা বাছুন" else "Select Linked Shop / Partner"
+                        } else {
+                            if (lang == AppLanguage.BN) "কাস্টমার / সাপ্লায়ার বাছুন (ঐচ্ছিক)" else "Select Customer / Supplier (Optional)"
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Rounded.ExpandMore, contentDescription = null)
+                }
+
+                DropdownMenu(
+                    expanded = showPartyDropdown,
+                    onDismissRequest = { showPartyDropdown = false }
+                ) {
+                    if (!isSharedMode) {
+                        DropdownMenuItem(
+                            text = { Text(if (lang == AppLanguage.BN) "পার্টি ছাড়া (নগদ/অন্যান্য)" else "No Party (Cash/General)") },
+                            onClick = {
+                                selectedParty = null
+                                showPartyDropdown = false
+                            }
+                        )
+                    }
+                    availableParties.forEach { p ->
+                        DropdownMenuItem(
+                            text = { Text("${p.name}${p.phone?.let { " • $it" } ?: ""}") },
+                            onClick = {
+                                selectedParty = p
+                                showPartyDropdown = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (availableParties.isEmpty()) {
+                Surface(
+                    color = hisabColors.pendingContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isSharedMode) {
+                                if (lang == AppLanguage.BN) "এখনো কোনো দোকান যুক্ত করা হয়নি।" else "No linked shops yet."
+                            } else {
+                                if (lang == AppLanguage.BN) "দ্রুত কাস্টমার বা সাপ্লায়ার যোগ করুন।" else "Add a customer or supplier first."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = hisabColors.onPendingContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                if (isSharedMode) onOpenLinkShop()
+                                else onOpenAddParty(
+                                    if (selectedLedgerType == LedgerTxType.PURCHASE || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)
+                                        PartyType.SUPPLIER
+                                    else PartyType.CUSTOMER
+                                )
+                            },
+                            modifier = Modifier.testTag("btn_quick_add_party_from_tx")
+                        ) {
+                            Text(if (isSharedMode) strings.linkShopByPhoneOrQr else strings.addCustomerSupplier)
+                        }
+                    }
+                }
+            }
+
+            // Optional Product Picker for Stock Link
+            if (supportsStockSelection && businessProducts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1.7f)) {
+                        OutlinedButton(
+                            onClick = { showProductDropdown = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("btn_pick_product")
+                        ) {
+                            Icon(Icons.Rounded.Inventory2, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = selectedProduct?.name ?: strings.selectProductOptional,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showProductDropdown,
+                            onDismissRequest = { showProductDropdown = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (lang == AppLanguage.BN) "কোনো পণ্য নয়" else "None") },
+                                onClick = {
+                                    selectedProduct = null
+                                    showProductDropdown = false
+                                }
+                            )
+                            businessProducts.forEach { prod ->
+                                val unitPrice = if (selectedLedgerType == LedgerTxType.PURCHASE) prod.buyPricePaisa else prod.sellPricePaisa
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("${prod.name} (${prod.stockQty} ${prod.unit}) • ${MoneyFormatter.formatPaisa(unitPrice, lang)}")
+                                    },
+                                    onClick = {
+                                        selectedProduct = prod
+                                        showProductDropdown = false
+                                        val qty = stockQtyInput.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+                                        val suggested = unitPrice * qty
+                                        amountInput = MoneyFormatter.formatPaisaEditable(suggested)
+                                        if (itemDescInput.isBlank()) {
+                                            itemDescInput = "${prod.name} x$qty"
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedProduct != null) {
+                        OutlinedTextField(
+                            value = stockQtyInput,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(6)
+                                stockQtyInput = digits
+                                val qty = digits.toLongOrNull() ?: 0L
+                                val prod = selectedProduct
+                                if (prod != null && qty > 0L) {
+                                    val unitPrice = if (selectedLedgerType == LedgerTxType.PURCHASE) prod.buyPricePaisa else prod.sellPricePaisa
+                                    amountInput = MoneyFormatter.formatPaisaEditable(unitPrice * qty)
+                                    itemDescInput = "${prod.name} x$qty"
+                                }
+                            },
+                            label = { Text(strings.qtyLabel) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("tx_stock_qty_input")
+                        )
+                    }
+                }
+            }
+
+            // Amount Fields
+            OutlinedTextField(
+                value = amountInput,
+                onValueChange = {
+                    amountInput = it
+                    validationError = null
+                },
+                label = {
+                    Text(
+                        if (!supportsPartialPayment && (
+                                (!isSharedMode && (selectedLedgerType == LedgerTxType.CASH_RECEIVED || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)) ||
+                                    (isSharedMode && selectedSharedDirection == SharedTxDirection.PAYMENT_MADE)
+                                )
+                        ) strings.paidAmountLabel else strings.totalAmountLabel
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tx_amount_input")
+            )
+
+            if (supportsPartialPayment) {
+                OutlinedTextField(
+                    value = paidInput,
+                    onValueChange = {
+                        paidInput = it
+                        validationError = null
+                    },
+                    label = { Text(strings.paidAmountLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tx_paid_input")
+                )
+
+                Surface(
+                    color = hisabColors.payableContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.dueAmountLabel, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = MoneyFormatter.formatPaisa(duePaisa, lang),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = hisabColors.payable
+                        )
+                    }
+                }
+            }
+
+            // Date Picker Button
+            OutlinedButton(
+                onClick = { showDatePicker = true },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("btn_pick_tx_date")
+            ) {
+                Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(MoneyFormatter.formatDate(txDateMs, lang))
+            }
+
+            OutlinedTextField(
+                value = itemDescInput,
+                onValueChange = { itemDescInput = it },
+                label = { Text(strings.itemDescLabel) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tx_item_desc_input")
+            )
+
+            OutlinedTextField(
+                value = noteInput,
+                onValueChange = { noteInput = it },
+                label = { Text(strings.noteLabel) },
+                minLines = 2,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tx_note_input")
+            )
+
+            if (validationError != null) {
+                Text(
+                    text = validationError!!,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            Button(
+                onClick = {
+                    val totalPaisa = MoneyFormatter.parseTakaToPaisa(amountInput)
+                    if (totalPaisa == null || totalPaisa <= 0L) {
+                        validationError = if (lang == AppLanguage.BN) "সঠিক টাকার পরিমাণ লিখুন" else "Enter a valid positive amount"
+                        return@Button
+                    }
+                    if (isSharedMode) {
+                        val party = selectedParty
+                        if (party == null || party.counterpartyUid.isNullOrBlank()) {
+                            validationError = if (lang == AppLanguage.BN)
+                                "অনুগ্রহ করে একটি যুক্ত দোকান বা দুই পক্ষের কন্টাক্ট বাছুন"
+                            else
+                                "Please select a linked shop or counterparty contact"
+                            return@Button
+                        }
+                        val paidPaisa = if (selectedSharedDirection == SharedTxDirection.PAYMENT_MADE) totalPaisa else parsedPaidPaisa
+                        if (paidPaisa > totalPaisa) {
+                            validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
+                            return@Button
+                        }
+                        onSaveSharedRequest(
+                            party,
+                            selectedSharedDirection,
+                            totalPaisa,
+                            paidPaisa,
+                            itemDescInput.ifBlank { null },
+                            noteInput.ifBlank { null },
+                            txDateMs
+                        )
+                    } else {
+                        val needsParty = selectedLedgerType == LedgerTxType.CREDIT_SALE ||
+                            selectedLedgerType == LedgerTxType.CASH_RECEIVED ||
+                            selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT ||
+                            selectedLedgerType == LedgerTxType.PURCHASE
+                        if (needsParty && selectedParty == null) {
+                            validationError = if (lang == AppLanguage.BN)
+                                "বাকি বা পাওনা-দেনা হিসাবের জন্য কাস্টমার/সাপ্লায়ার বাছুন"
+                            else
+                                "Please select a customer or supplier for credit/payment entries"
+                            return@Button
+                        }
+                        val paidPaisa = if (supportsPartialPayment) parsedPaidPaisa else totalPaisa
+                        if (paidPaisa > totalPaisa) {
+                            validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
+                            return@Button
+                        }
+                        val stockDelta = if (supportsStockSelection && selectedProduct != null) {
+                            stockQtyInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        } else 0L
+
+                        onSaveLedgerTx(
+                            selectedParty?.id,
+                            selectedLedgerType,
+                            totalPaisa,
+                            paidPaisa,
+                            txDateMs,
+                            noteInput.ifBlank { null },
+                            itemDescInput.ifBlank { null },
+                            selectedProduct?.uuid,
+                            stockDelta
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("btn_save_transaction")
+            ) {
+                Text(strings.save)
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = txDateMs)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { txDateMs = it }
+                    showDatePicker = false
+                }) {
+                    Text(strings.confirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
