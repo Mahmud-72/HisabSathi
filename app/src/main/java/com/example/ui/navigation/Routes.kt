@@ -14,6 +14,9 @@ sealed interface HisabRoute {
     data object ApprovalInbox : HisabRoute
 
     @Serializable
+    data object History : HisabRoute
+
+    @Serializable
     data object StockAndReports : HisabRoute
 
     @Serializable

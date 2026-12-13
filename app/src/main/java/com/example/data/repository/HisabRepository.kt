@@ -16,6 +16,7 @@ import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxDirection
 import com.example.data.local.SharedTxStatus
+import com.example.data.local.SmsLogEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncEntityType
 import com.example.data.local.SyncOperation
@@ -59,7 +60,8 @@ data class HisabBackupBundle(
     val businesses: List<BackupBusiness> = emptyList(),
     val parties: List<BackupParty> = emptyList(),
     val transactions: List<BackupLedgerTx> = emptyList(),
-    val products: List<BackupProduct> = emptyList()
+    val products: List<BackupProduct> = emptyList(),
+    val smsLogs: List<BackupSmsLog> = emptyList()
 )
 
 @Serializable
@@ -114,6 +116,21 @@ data class BackupProduct(
     val lowStockThreshold: Long = 5L
 )
 
+@Serializable
+data class BackupSmsLog(
+    val id: String,
+    val businessId: String,
+    val partyId: String? = null,
+    val partyName: String,
+    val phoneNumber: String,
+    val templateType: String,
+    val messageBody: String,
+    val deliveryChannel: String = "SMS_APP",
+    val relatedAmountPaisa: Long = 0L,
+    val balanceDuePaisa: Long = 0L,
+    val sentAtEpochMs: Long
+)
+
 class HisabRepository(
     private val localDb: HisabDatabase,
     private val firestore: FirebaseFirestore,
@@ -158,6 +175,9 @@ class HisabRepository(
 
     fun observeAuditLogs(uid: String): Flow<List<AuditLogEntity>> =
         localDb.auditLogDao().observeAuditLogs(uid)
+
+    fun observeSmsLogs(uid: String): Flow<List<SmsLogEntity>> =
+        localDb.smsLogDao().observeSmsLogs(uid)
 
     fun observeSyncQueue(uid: String): Flow<List<SyncQueueEntity>> =
         localDb.syncQueueDao().observeQueue(uid)
@@ -253,7 +273,7 @@ class HisabRepository(
                 ownerUid = uid,
                 name = trimmedName,
                 phone = cleanPhone,
-                address = address?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                address = address?.trim()?.takeIf { it.isNotBlank() }?.take(1000),
                 defaultBusiness = existing?.defaultBusiness ?: localDb.businessDao().getBusinesses(uid).isEmpty(),
                 discoverable = discoverable && (cleanPhone?.length ?: 0) >= 6,
                 qrToken = existing?.qrToken ?: "HS_${UUID.randomUUID().toString().replace("-", "").take(12)}",
@@ -286,7 +306,7 @@ class HisabRepository(
     ): Result<PartyEntity> {
         return try {
             val uid = requireUserId()
-            val cleanName = name.trim().take(80)
+            val cleanName = name.trim().take(200)
             require(cleanName.isNotEmpty()) { "Name is required" }
             val now = System.currentTimeMillis()
             val existing = if (!id.isNullOrBlank()) localDb.partyDao().getById(id) else null
@@ -297,9 +317,9 @@ class HisabRepository(
                 ownerUid = uid,
                 businessId = existing?.businessId ?: businessId,
                 name = cleanName,
-                phone = phone?.let { MoneyFormatter.normalizeBdPhone(it) }?.takeIf { it.isNotBlank() }?.take(24),
-                address = address?.trim()?.takeIf { it.isNotBlank() }?.take(200),
-                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                phone = phone?.let { MoneyFormatter.normalizeBdPhone(it) }?.takeIf { it.isNotBlank() }?.take(40),
+                address = address?.trim()?.takeIf { it.isNotBlank() }?.take(1000),
+                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(2000),
                 partyType = partyType.name,
                 counterpartyUid = counterpartyUid ?: existing?.counterpartyUid,
                 linkedShopId = linkedShopId ?: existing?.linkedShopId,
@@ -401,8 +421,8 @@ class HisabRepository(
                 paidPaisa = paidPaisa,
                 duePaisa = duePaisa,
                 txDateEpochMs = txDateEpochMs,
-                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(300),
-                productSummary = productSummary?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(2000),
+                productSummary = productSummary?.trim()?.takeIf { it.isNotBlank() }?.take(1000),
                 version = 1L,
                 syncStatus = SyncStatus.PENDING_CREATE.name,
                 createdAtMs = now,
@@ -448,7 +468,7 @@ class HisabRepository(
                 amountPaisa = newAmountPaisa,
                 paidPaisa = newPaidPaisa,
                 duePaisa = max(0L, newAmountPaisa - newPaidPaisa),
-                note = newNote?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                note = newNote?.trim()?.takeIf { it.isNotBlank() }?.take(2000),
                 version = existing.version + 1L,
                 syncStatus = SyncStatus.PENDING_UPDATE.name,
                 updatedAtMs = System.currentTimeMillis()
@@ -497,16 +517,16 @@ class HisabRepository(
                 txUuid = txUuid,
                 merchantUid = merchantUid,
                 merchantBusinessId = merchantBusinessId,
-                merchantName = merchantName.take(80),
+                merchantName = merchantName.take(200),
                 customerUid = customerUid,
-                customerName = customerName.take(80),
-                customerPhone = customerPhone?.let { MoneyFormatter.normalizeBdPhone(it) }?.takeIf { it.isNotBlank() }?.take(24),
+                customerName = customerName.take(200),
+                customerPhone = customerPhone?.let { MoneyFormatter.normalizeBdPhone(it) }?.takeIf { it.isNotBlank() }?.take(40),
                 createdByUid = uid,
                 entryDirection = direction.name,
                 amountPaisa = amountPaisa,
                 paidPaisa = paidPaisa,
-                itemDescription = itemDescription?.trim()?.takeIf { it.isNotBlank() }?.take(240),
-                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                itemDescription = itemDescription?.trim()?.takeIf { it.isNotBlank() }?.take(1000),
+                note = note?.trim()?.takeIf { it.isNotBlank() }?.take(2000),
                 txDateEpochMs = txDateEpochMs,
                 status = SharedTxStatus.PENDING_APPROVAL.name,
                 version = 1L,
@@ -544,14 +564,16 @@ class HisabRepository(
             val payload = json.encodeToString(
                 SharedDecisionPayload(nextStatus = nextStatus, expectedVersion = existing.version)
             )
-            localDb.sharedTxDao().upsert(
-                existing.copy(
-                    status = nextStatus,
-                    version = existing.version + 1L,
-                    syncStatus = SyncStatus.PENDING_UPDATE.name,
-                    updatedAtMs = System.currentTimeMillis()
-                )
+            val updated = existing.copy(
+                status = nextStatus,
+                version = existing.version + 1L,
+                syncStatus = SyncStatus.PENDING_UPDATE.name,
+                updatedAtMs = System.currentTimeMillis()
             )
+            localDb.sharedTxDao().upsert(updated)
+            if (accept) {
+                ensurePartnerPartyForSharedTx(uid, updated)
+            }
             syncEngine.enqueue(uid, SyncEntityType.SHARED_TX, txUuid, SyncOperation.SHARED_DECIDE, payload)
             appendAuditLog(
                 ownerUid = uid,
@@ -610,7 +632,7 @@ class HisabRepository(
             val existing = localDb.sharedTxDao().getByUuid(txUuid) ?: return Result.failure(IllegalArgumentException("Not found"))
             require(existing.status == SharedTxStatus.APPROVED.name) { "Can only propose edit on approved transaction" }
 
-            val cleanNote = proposedNote?.trim()?.takeIf { it.isNotBlank() }?.take(300)
+            val cleanNote = proposedNote?.trim()?.takeIf { it.isNotBlank() }?.take(2000)
             val payload = json.encodeToString(
                 SharedDecisionPayload(
                     nextStatus = SharedTxStatus.EDIT_PENDING.name,
@@ -810,7 +832,7 @@ class HisabRepository(
             productId = productId,
             movementType = movementType.name,
             qtyDelta = qtyDelta,
-            note = note?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+            note = note?.trim()?.takeIf { it.isNotBlank() }?.take(2000),
             occurredAtEpochMs = now,
             syncStatus = SyncStatus.PENDING_CREATE.name
         )
@@ -844,8 +866,8 @@ class HisabRepository(
             targetUuid = targetUuid,
             entityType = entityType,
             action = action,
-            previousSummary = previousSummary.take(400),
-            newSummary = newSummary.take(400),
+            previousSummary = previousSummary.take(2000),
+            newSummary = newSummary.take(2000),
             actorUid = ownerUid,
             occurredAtEpochMs = now,
             syncStatus = SyncStatus.PENDING_CREATE.name
@@ -863,6 +885,51 @@ class HisabRepository(
             )
         )
         syncEngine.enqueue(ownerUid, SyncEntityType.AUDIT_LOG, id, SyncOperation.UPSERT, payload)
+    }
+
+    suspend fun recordSmsLog(
+        businessId: String,
+        partyId: String?,
+        partyName: String,
+        phoneNumber: String,
+        templateType: String,
+        messageBody: String,
+        deliveryChannel: String = "SMS_APP",
+        relatedAmountPaisa: Long = 0L,
+        balanceDuePaisa: Long = 0L
+    ): Result<SmsLogEntity> {
+        return try {
+            val uid = requireUserId()
+            val cleanBody = messageBody.trimEnd().take(4000)
+            require(cleanBody.isNotBlank()) { "SMS body cannot be blank" }
+            val now = System.currentTimeMillis()
+            val id = "sms_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val cleanPhone = MoneyFormatter.normalizeBdPhone(phoneNumber).ifBlank { phoneNumber.trim() }.take(40)
+            val entity = SmsLogEntity(
+                id = id,
+                ownerUid = uid,
+                businessId = businessId,
+                partyId = partyId,
+                partyName = partyName.trim().ifEmpty { cleanPhone }.take(200),
+                phoneNumber = cleanPhone,
+                templateType = templateType,
+                messageBody = cleanBody,
+                deliveryChannel = deliveryChannel,
+                relatedAmountPaisa = max(0L, relatedAmountPaisa),
+                balanceDuePaisa = max(0L, balanceDuePaisa),
+                sentAtEpochMs = now,
+                syncStatus = SyncStatus.PENDING_CREATE.name,
+                createdAtMs = now
+            )
+            localDb.smsLogDao().upsert(entity)
+            syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, id, SyncOperation.UPSERT)
+            syncEngine.processQueue(uid)
+            Result.success(entity)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun syncNow(): Result<Int> {
@@ -950,6 +1017,45 @@ class HisabRepository(
                 }
         }
 
+        childScope.launch {
+            userDoc.collection("stock_movements").snapshots()
+                .catch { e -> handleListenerError(e, uid, "users/$uid/stock_movements") }
+                .collect { snap ->
+                    val merged = snap.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        FirestoreMappers.mapStockMovementFromDoc(doc.id, data)
+                    }
+                    if (merged.isNotEmpty()) localDb.productDao().insertMovements(merged)
+                }
+        }
+
+        childScope.launch {
+            userDoc.collection("audit_logs").snapshots()
+                .catch { e -> handleListenerError(e, uid, "users/$uid/audit_logs") }
+                .collect { snap ->
+                    val merged = snap.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        FirestoreMappers.mapAuditLogFromDoc(doc.id, data)
+                    }
+                    if (merged.isNotEmpty()) localDb.auditLogDao().insertAll(merged)
+                }
+        }
+
+        childScope.launch {
+            userDoc.collection("sms_logs").snapshots()
+                .catch { e -> handleListenerError(e, uid, "users/$uid/sms_logs") }
+                .collect { snap ->
+                    val localMap = localDb.smsLogDao().getSmsLogs(uid).associateBy { it.id }
+                    val merged = snap.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        val local = localMap[doc.id]
+                        if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
+                        else FirestoreMappers.mapSmsLogFromDoc(doc.id, data)
+                    }
+                    if (merged.isNotEmpty()) localDb.smsLogDao().upsertAll(merged)
+                }
+        }
+
         // Canonical shared_transactions: two aligned queries (merchantUid == uid and customerUid == uid)
         childScope.launch {
             firestore.collection("shared_transactions")
@@ -984,6 +1090,75 @@ class HisabRepository(
         }
         if (toSave.isNotEmpty()) {
             localDb.sharedTxDao().upsertAll(toSave)
+            for (stx in toSave) {
+                val status = SharedTxStatus.safeParse(stx.status)
+                if (status == SharedTxStatus.APPROVED ||
+                    status == SharedTxStatus.EDIT_PENDING ||
+                    status == SharedTxStatus.PENDING_APPROVAL
+                ) {
+                    ensurePartnerPartyForSharedTx(uid, stx)
+                }
+            }
+        }
+    }
+
+    /**
+     * Ensures a counterparty from a shared transaction is represented as a PartyEntity locally
+     * so Dena-Paona and PartyLedger stay consistent with Dashboard totals.
+     */
+    suspend fun ensurePartnerPartyForSharedTx(
+        uid: String,
+        stx: SharedTransactionEntity
+    ) {
+        val existingParties = localDb.partyDao().getParties(uid)
+        val now = System.currentTimeMillis()
+        if (uid == stx.merchantUid) {
+            val alreadyExists = existingParties.any {
+                it.businessId == stx.merchantBusinessId &&
+                    it.counterpartyUid == stx.customerUid &&
+                    PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP
+            }
+            if (!alreadyExists && stx.customerUid.isNotBlank()) {
+                val party = PartyEntity(
+                    id = "pty_sh_${stx.customerUid.take(10)}_${stx.merchantBusinessId.take(8)}",
+                    ownerUid = uid,
+                    businessId = stx.merchantBusinessId,
+                    name = stx.customerName.ifBlank { "Customer" }.take(200),
+                    phone = stx.customerPhone?.takeIf { it.isNotBlank() }?.take(40),
+                    partyType = PartyType.CUSTOMER.name,
+                    counterpartyUid = stx.customerUid,
+                    syncStatus = SyncStatus.PENDING_CREATE.name,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+                localDb.partyDao().upsert(party)
+                syncEngine.enqueue(uid, SyncEntityType.PARTY, party.id, SyncOperation.UPSERT)
+            }
+        } else if (uid == stx.customerUid) {
+            val alreadyExists = existingParties.any {
+                PartyType.safeParse(it.partyType) == PartyType.LINKED_SHOP &&
+                    (it.linkedShopId == stx.merchantBusinessId || it.counterpartyUid == stx.merchantUid)
+            }
+            if (!alreadyExists && stx.merchantUid.isNotBlank()) {
+                val businesses = localDb.businessDao().getBusinesses(uid)
+                val targetBizId = businesses.firstOrNull { it.defaultBusiness }?.id
+                    ?: businesses.firstOrNull()?.id
+                    ?: return
+                val party = PartyEntity(
+                    id = "pty_shop_${stx.merchantBusinessId.take(16)}",
+                    ownerUid = uid,
+                    businessId = targetBizId,
+                    name = stx.merchantName.ifBlank { "Shop" }.take(200),
+                    partyType = PartyType.LINKED_SHOP.name,
+                    counterpartyUid = stx.merchantUid,
+                    linkedShopId = stx.merchantBusinessId,
+                    syncStatus = SyncStatus.PENDING_CREATE.name,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+                localDb.partyDao().upsert(party)
+                syncEngine.enqueue(uid, SyncEntityType.PARTY, party.id, SyncOperation.UPSERT)
+            }
         }
     }
 
@@ -1014,6 +1189,21 @@ class HisabRepository(
                 },
                 products = localDb.productDao().getProducts(uid).map {
                     BackupProduct(it.uuid, it.businessId, it.name, it.sku, it.unit, it.buyPricePaisa, it.sellPricePaisa, it.stockQty, it.lowStockThreshold)
+                },
+                smsLogs = localDb.smsLogDao().getSmsLogs(uid).map {
+                    BackupSmsLog(
+                        it.id,
+                        it.businessId,
+                        it.partyId,
+                        it.partyName,
+                        it.phoneNumber,
+                        it.templateType,
+                        it.messageBody,
+                        it.deliveryChannel,
+                        it.relatedAmountPaisa,
+                        it.balanceDuePaisa,
+                        it.sentAtEpochMs
+                    )
                 }
             )
             Result.success(json.encodeToString(bundle))
@@ -1052,6 +1242,27 @@ class HisabRepository(
                 syncEngine.enqueue(uid, SyncEntityType.PRODUCT, entity.uuid, SyncOperation.UPSERT)
                 count++
             }
+            bundle.smsLogs.forEach { s ->
+                val entity = SmsLogEntity(
+                    id = s.id,
+                    ownerUid = uid,
+                    businessId = s.businessId,
+                    partyId = s.partyId,
+                    partyName = s.partyName,
+                    phoneNumber = s.phoneNumber,
+                    templateType = s.templateType,
+                    messageBody = s.messageBody,
+                    deliveryChannel = s.deliveryChannel,
+                    relatedAmountPaisa = s.relatedAmountPaisa,
+                    balanceDuePaisa = s.balanceDuePaisa,
+                    sentAtEpochMs = s.sentAtEpochMs,
+                    syncStatus = SyncStatus.PENDING_CREATE.name,
+                    createdAtMs = now
+                )
+                localDb.smsLogDao().upsert(entity)
+                syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, entity.id, SyncOperation.UPSERT)
+                count++
+            }
             syncEngine.processQueue(uid)
             Result.success(count)
         } catch (e: CancellationException) {
@@ -1065,7 +1276,7 @@ class HisabRepository(
         return try {
             requireUserId()
             val userDoc = firestore.collection("users").document(uid)
-            val subcollections = listOf("businesses", "parties", "ledger_transactions", "products", "stock_movements", "audit_logs")
+            val subcollections = listOf("businesses", "parties", "ledger_transactions", "products", "stock_movements", "audit_logs", "sms_logs")
             for (sub in subcollections) {
                 val docs = userDoc.collection(sub).get().await().documents
                 for (doc in docs) {
@@ -1078,6 +1289,7 @@ class HisabRepository(
             runCatching { userDoc.delete().await() }
 
             localDb.syncQueueDao().deleteAllForUser(uid)
+            localDb.smsLogDao().deleteAllForUser(uid)
             localDb.auditLogDao().deleteAllForUser(uid)
             localDb.productDao().deleteMovementsForUser(uid)
             localDb.productDao().deleteAllForUser(uid)

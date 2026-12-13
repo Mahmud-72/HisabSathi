@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBusiness
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -55,20 +58,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.MoneyFormatter
 import com.example.data.local.LedgerTxType
+import com.example.data.local.PartyType
+import com.example.data.local.SharedTxDirection
 import com.example.data.local.SyncQueueStatus
+import com.example.domain.BalanceCalculator
+import com.example.ui.components.ScrollableDialogColumn
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.ui.viewmodel.SyncBannerState
+
+private data class DashboardRecentTxItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val amountPaisa: Long,
+    val isPositive: Boolean,
+    val txDateEpochMs: Long,
+    val updatedAtMs: Long,
+    val partyId: String?
+)
 
 @Composable
 fun DashboardScreen(
@@ -82,11 +105,12 @@ fun DashboardScreen(
     onOpenQrScan: () -> Unit,
     onOpenMyQr: () -> Unit,
     onOpenInbox: () -> Unit,
-    onOpenDenaPaona: () -> Unit,
+    onOpenDenaPaona: (preferredTab: Int?) -> Unit,
     onOpenPartyLedger: (String) -> Unit,
     onSyncNow: () -> Unit,
     onRetrySync: () -> Unit,
-    onResolveConflict: (com.example.data.local.SyncQueueEntity) -> Unit
+    onResolveConflict: (com.example.data.local.SyncQueueEntity) -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -96,13 +120,115 @@ fun DashboardScreen(
     var showAddBizDialog by remember { mutableStateOf(false) }
 
     val activeBiz = state.activeBusiness
+    val activeBizId = activeBiz?.id ?: ""
     val summary = state.dashboardSummary
-    val recentLedger = remember(state.ledgerTransactions, activeBiz?.id) {
-        state.ledgerTransactions
-            .filter { it.businessId == (activeBiz?.id ?: "") }
+    val partyMap = remember(state.parties) { state.parties.associateBy { it.id } }
+
+    val preferredReceivableTab = remember(state.partyBalances) {
+        val custRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.CUSTOMER }.sumOf { it.receivablePaisa }
+        val shopRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }.sumOf { it.receivablePaisa }
+        val supRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }.sumOf { it.receivablePaisa }
+        when {
+            custRec > 0L -> 0
+            shopRec > 0L -> 2
+            supRec > 0L -> 1
+            else -> 0
+        }
+    }
+    val preferredPayableTab = remember(state.partyBalances) {
+        val supPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }.sumOf { it.payablePaisa }
+        val shopPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }.sumOf { it.payablePaisa }
+        val custPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.CUSTOMER }.sumOf { it.payablePaisa }
+        when {
+            supPay > 0L -> 1
+            shopPay > 0L -> 2
+            custPay > 0L -> 0
+            else -> 1
+        }
+    }
+
+    val recentItems = remember(
+        state.ledgerTransactions,
+        state.sharedTransactions,
+        state.parties,
+        activeBizId,
+        state.currentUserId,
+        lang,
+        strings
+    ) {
+        val ledgerRows = state.ledgerTransactions
+            .filter { it.businessId == activeBizId }
+            .map { tx ->
+                val partyName = tx.partyId?.let { partyMap[it]?.name }
+                val typeEnum = LedgerTxType.safeParse(tx.txType)
+                val typeLabel = when (typeEnum) {
+                    LedgerTxType.CREDIT_SALE -> strings.txCreditSale
+                    LedgerTxType.CASH_SALE -> strings.txCashSale
+                    LedgerTxType.CASH_RECEIVED -> strings.txCashReceived
+                    LedgerTxType.SUPPLIER_PAYMENT -> strings.txSupplierPayment
+                    LedgerTxType.PURCHASE -> strings.txPurchase
+                    LedgerTxType.OTHER_INCOME -> strings.txOtherIncome
+                    LedgerTxType.OTHER_EXPENSE -> strings.txOtherExpense
+                }
+                val isPositive = typeEnum == LedgerTxType.CREDIT_SALE ||
+                    typeEnum == LedgerTxType.CASH_SALE ||
+                    typeEnum == LedgerTxType.CASH_RECEIVED ||
+                    typeEnum == LedgerTxType.OTHER_INCOME
+                DashboardRecentTxItem(
+                    id = "l_${tx.uuid}",
+                    title = partyName ?: typeLabel,
+                    subtitle = "$typeLabel • ${MoneyFormatter.formatDate(tx.txDateEpochMs, lang)}",
+                    amountPaisa = tx.amountPaisa,
+                    isPositive = isPositive,
+                    txDateEpochMs = tx.txDateEpochMs,
+                    updatedAtMs = tx.updatedAtMs,
+                    partyId = tx.partyId
+                )
+            }
+
+        val sharedRows = state.sharedTransactions
+            .filter { stx ->
+                BalanceCalculator.isConfirmedShared(stx.status) &&
+                    ((stx.merchantUid == state.currentUserId && stx.merchantBusinessId == activeBizId) ||
+                        stx.customerUid == state.currentUserId)
+            }
+            .map { stx ->
+                val isMerchant = stx.merchantUid == state.currentUserId
+                val matchedParty = if (isMerchant) {
+                    state.parties.firstOrNull {
+                        it.businessId == activeBizId &&
+                            PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP &&
+                            it.counterpartyUid == stx.customerUid
+                    }
+                } else {
+                    state.parties.firstOrNull {
+                        PartyType.safeParse(it.partyType) == PartyType.LINKED_SHOP &&
+                            (it.linkedShopId == stx.merchantBusinessId || it.counterpartyUid == stx.merchantUid)
+                    }
+                }
+                val partnerTitle = matchedParty?.name ?: if (isMerchant) stx.customerName else stx.merchantName
+                val direction = SharedTxDirection.safeParse(stx.entryDirection)
+                val dirLabel = when (direction) {
+                    SharedTxDirection.CREDIT_PURCHASE -> if (isMerchant) strings.txCreditSale else strings.customerCreditReq
+                    SharedTxDirection.PAYMENT_MADE -> if (isMerchant) strings.txCashReceived else strings.customerPayReq
+                }
+                val impact = BalanceCalculator.signedSharedImpactForUser(stx, state.currentUserId)
+                DashboardRecentTxItem(
+                    id = "s_${stx.txUuid}",
+                    title = partnerTitle,
+                    subtitle = "$dirLabel • ${MoneyFormatter.formatDate(stx.txDateEpochMs, lang)}",
+                    amountPaisa = stx.amountPaisa,
+                    isPositive = impact >= 0L,
+                    txDateEpochMs = stx.txDateEpochMs,
+                    updatedAtMs = stx.updatedAtMs,
+                    partyId = matchedParty?.id
+                )
+            }
+
+        (ledgerRows + sharedRows)
+            .sortedWith(compareByDescending<DashboardRecentTxItem> { it.txDateEpochMs }.thenByDescending { it.updatedAtMs })
             .take(6)
     }
-    val partyMap = remember(state.parties) { state.parties.associateBy { it.id } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -175,15 +301,30 @@ fun DashboardScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = onOpenMyQr,
-                    modifier = Modifier.testTag("dashboard_my_qr_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCode2,
-                        contentDescription = strings.myShopQr,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    IconButton(
+                        onClick = onOpenMyQr,
+                        modifier = Modifier.size(48.dp).testTag("dashboard_my_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = strings.myShopQr,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(48.dp).testTag("dashboard_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = strings.navSettings,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -216,7 +357,7 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("card_my_receivable"),
-                    onClick = onOpenDenaPaona
+                    onClick = { onOpenDenaPaona(preferredReceivableTab) }
                 )
 
                 BalanceHeroCard(
@@ -230,7 +371,7 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("card_my_payable"),
-                    onClick = onOpenDenaPaona
+                    onClick = { onOpenDenaPaona(preferredPayableTab) }
                 )
             }
         }
@@ -362,13 +503,13 @@ fun DashboardScreen(
                     text = strings.recentTransactions,
                     style = MaterialTheme.typography.titleMedium
                 )
-                TextButton(onClick = onOpenDenaPaona) {
+                TextButton(onClick = { onOpenDenaPaona(null) }) {
                     Text(strings.navDenaPaona)
                 }
             }
         }
 
-        if (recentLedger.isEmpty()) {
+        if (recentItems.isEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -385,31 +526,15 @@ fun DashboardScreen(
                 }
             }
         } else {
-            items(recentLedger, key = { it.uuid }) { tx ->
-                val partyName = tx.partyId?.let { partyMap[it]?.name }
-                val typeEnum = LedgerTxType.safeParse(tx.txType)
-                val typeLabel = when (typeEnum) {
-                    LedgerTxType.CREDIT_SALE -> strings.txCreditSale
-                    LedgerTxType.CASH_SALE -> strings.txCashSale
-                    LedgerTxType.CASH_RECEIVED -> strings.txCashReceived
-                    LedgerTxType.SUPPLIER_PAYMENT -> strings.txSupplierPayment
-                    LedgerTxType.PURCHASE -> strings.txPurchase
-                    LedgerTxType.OTHER_INCOME -> strings.txOtherIncome
-                    LedgerTxType.OTHER_EXPENSE -> strings.txOtherExpense
-                }
-                val isPositive = typeEnum == LedgerTxType.CREDIT_SALE ||
-                    typeEnum == LedgerTxType.CASH_SALE ||
-                    typeEnum == LedgerTxType.CASH_RECEIVED ||
-                    typeEnum == LedgerTxType.OTHER_INCOME
-
+            items(recentItems, key = { it.id }) { item ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, hisabColors.cardBorder),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = tx.partyId != null) {
-                            tx.partyId?.let(onOpenPartyLedger)
+                        .clickable(enabled = item.partyId != null) {
+                            item.partyId?.let(onOpenPartyLedger)
                         }
                 ) {
                     Row(
@@ -421,22 +546,22 @@ fun DashboardScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = partyName ?: typeLabel,
+                                text = item.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$typeLabel • ${MoneyFormatter.formatDate(tx.txDateEpochMs, lang)}",
+                                text = item.subtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = MoneyFormatter.formatPaisa(tx.amountPaisa, lang),
+                            text = MoneyFormatter.formatPaisa(item.amountPaisa, lang),
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (isPositive) hisabColors.receivable else hisabColors.payable
+                            color = if (item.isPositive) hisabColors.receivable else hisabColors.payable
                         )
                     }
                 }
@@ -682,6 +807,7 @@ private fun AddBusinessDialog(
     onConfirm: (name: String, phone: String?, address: String?) -> Unit
 ) {
     val strings = LocalStrings.current
+    val focusManager = LocalFocusManager.current
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
@@ -690,24 +816,48 @@ private fun AddBusinessDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.addBusiness) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ScrollableDialogColumn {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(strings.nameLabel) },
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
                     label = { Text(strings.phoneLabel) },
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Phone,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
                     label = { Text(strings.addressLabel) },
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { focusManager.clearFocus() }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
             }
         },

@@ -127,6 +127,26 @@
       },
       "required": ["ownerUid", "targetUuid", "entityType", "action", "previousSummary", "newSummary", "actorUid", "occurredAtEpochMs", "createdAt"]
     },
+    "SmsLog": {
+      "title": "SmsLog",
+      "description": "Cloud-synced verbatim SMS history composed and sent by the user",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "businessId": { "type": "string" },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "templateType": { "type": "string" },
+        "messageBody": { "type": "string" },
+        "deliveryChannel": { "type": "string" },
+        "relatedAmountPaisa": { "type": "integer" },
+        "balanceDuePaisa": { "type": "integer" },
+        "sentAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "businessId", "partyName", "phoneNumber", "templateType", "messageBody", "deliveryChannel", "sentAtEpochMs", "createdAt"]
+    },
     "ShopDirectoryEntry": {
       "title": "ShopDirectoryEntry",
       "description": "Opt-in public shop directory record for phone and QR lookup",
@@ -220,6 +240,10 @@
     "/users/{userId}/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "User's immutable edit/approval audit logs"
+    },
+    "/users/{userId}/sms_logs/{smsId}": {
+      "schema": { "$ref": "#/entities/SmsLog" },
+      "description": "User's verbatim sent SMS history"
     },
     "/shop_directory/{shopId}": {
       "schema": { "$ref": "#/entities/ShopDirectoryEntry" },

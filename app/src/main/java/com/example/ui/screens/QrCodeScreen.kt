@@ -20,14 +20,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -61,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -71,6 +78,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
 import com.example.data.remote.ShopDirectoryEntry
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.util.QrCodeHelper
@@ -92,6 +100,7 @@ fun QrCodeScreen(
     val hisabColors = LocalHisabColors.current
     val lang = state.preferences.language
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
 
     BackHandler(onBack = onBack)
 
@@ -118,8 +127,10 @@ fun QrCodeScreen(
     var qrError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = { Text(strings.qrTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("qr_back_button")) {
@@ -133,6 +144,8 @@ fun QrCodeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -431,10 +444,13 @@ fun QrCodeScreen(
                                 qrError = null
                             },
                             placeholder = { Text("HS1|...") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewOnFocus(extraBottomDp = 88.dp)
                                 .testTag("manual_qr_payload_input")
                         )
                         OutlinedButton(
@@ -458,6 +474,7 @@ fun QrCodeScreen(
                     }
                 }
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
@@ -30,14 +33,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
@@ -50,15 +57,35 @@ import com.example.ui.viewmodel.HisabUiState
 @Composable
 fun DenaPaonaScreen(
     state: HisabUiState,
+    requestedTabEvent: Pair<Int, Int>? = null,
     onOpenPartyLedger: (String) -> Unit,
     onOpenAddParty: (PartyType) -> Unit
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val lang = state.preferences.language
+    val focusManager = LocalFocusManager.current
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(requestedTabEvent) {
+        requestedTabEvent?.let { (tab, _) ->
+            if (tab in 0..2) {
+                selectedTab = tab
+            }
+        }
+    }
+
+    val customerCount = remember(state.partyBalances) {
+        state.partyBalances.count { PartyType.safeParse(it.party.partyType) == PartyType.CUSTOMER }
+    }
+    val supplierCount = remember(state.partyBalances) {
+        state.partyBalances.count { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }
+    }
+    val linkedShopCount = remember(state.partyBalances) {
+        state.partyBalances.count { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }
+    }
 
     val targetType = when (selectedTab) {
         0 -> PartyType.CUSTOMER
@@ -81,14 +108,63 @@ fun DenaPaonaScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                color = hisabColors.receivableContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        text = strings.myReceivable,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = hisabColors.onReceivableContainer
+                    )
+                    Text(
+                        text = MoneyFormatter.formatPaisa(state.dashboardSummary.totalReceivablePaisa, lang),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = hisabColors.receivable,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                color = hisabColors.payableContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        text = strings.myPayable,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = hisabColors.onPayableContainer
+                    )
+                    Text(
+                        text = MoneyFormatter.formatPaisa(state.dashboardSummary.totalPayablePaisa, lang),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = hisabColors.payable,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             placeholder = { Text(strings.searchHint) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
@@ -103,19 +179,19 @@ fun DenaPaonaScreen(
             FilterChip(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                label = { Text(strings.customers) },
+                label = { Text("${strings.customers} ($customerCount)", maxLines = 1) },
                 modifier = Modifier.testTag("tab_customers")
             )
             FilterChip(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                label = { Text(strings.suppliers) },
+                label = { Text("${strings.suppliers} ($supplierCount)", maxLines = 1) },
                 modifier = Modifier.testTag("tab_suppliers")
             )
             FilterChip(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                label = { Text(strings.linkedShops) },
+                label = { Text("${strings.linkedShops} ($linkedShopCount)", maxLines = 1) },
                 modifier = Modifier.testTag("tab_linked_shops")
             )
         }

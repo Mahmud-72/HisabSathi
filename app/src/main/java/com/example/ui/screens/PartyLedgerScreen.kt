@@ -7,14 +7,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -45,8 +49,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
@@ -58,6 +65,8 @@ import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxStatus
+import com.example.ui.components.ScrollableDialogColumn
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.util.PdfStatementGenerator
@@ -82,24 +91,30 @@ fun PartyLedgerScreen(
 
     BackHandler(onBack = onBack)
 
+    val activeBizId = state.activeBusiness?.id ?: ""
     val partyType = PartyType.safeParse(party.partyType)
     val isLinkedShop = partyType == PartyType.LINKED_SHOP
 
     val balanceSummary = state.partyBalances.firstOrNull { it.party.id == party.id }
     val netSigned = (balanceSummary?.receivablePaisa ?: 0L) - (balanceSummary?.payablePaisa ?: 0L)
 
-    val ledgerTxs = remember(state.ledgerTransactions, party.id) {
-        state.ledgerTransactions.filter { it.partyId == party.id }
+    val ledgerTxs = remember(state.ledgerTransactions, party.id, activeBizId) {
+        state.ledgerTransactions.filter { it.partyId == party.id && it.businessId == activeBizId }
     }
-    val sharedTxs = remember(state.sharedTransactions, party, state.currentUserId) {
+    val sharedTxs = remember(state.sharedTransactions, party, state.currentUserId, activeBizId) {
         state.sharedTransactions.filter { stx ->
-            if (isLinkedShop) {
-                stx.customerUid == state.currentUserId &&
-                    (stx.merchantBusinessId == party.linkedShopId || stx.merchantUid == party.counterpartyUid)
-            } else {
-                stx.merchantUid == state.currentUserId &&
-                    party.counterpartyUid != null &&
-                    stx.customerUid == party.counterpartyUid
+            when (partyType) {
+                PartyType.LINKED_SHOP -> {
+                    stx.customerUid == state.currentUserId &&
+                        (stx.merchantBusinessId == party.linkedShopId || stx.merchantUid == party.counterpartyUid)
+                }
+                PartyType.CUSTOMER -> {
+                    stx.merchantUid == state.currentUserId &&
+                        stx.merchantBusinessId == activeBizId &&
+                        party.counterpartyUid != null &&
+                        stx.customerUid == party.counterpartyUid
+                }
+                PartyType.SUPPLIER -> false
             }
         }
     }
@@ -116,8 +131,10 @@ fun PartyLedgerScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
                         Text(party.name, maxLines = 1)
@@ -159,7 +176,9 @@ fun PartyLedgerScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -395,7 +414,7 @@ fun PartyLedgerScreen(
                 if (partyAudits.isEmpty()) {
                     Text(if (lang == AppLanguage.BN) "এখনো কোনো পরিবর্তনের ইতিহাস নেই।" else "No audit history yet.")
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScrollableDialogColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         partyAudits.take(15).forEach { log ->
                             Column {
                                 Text(
@@ -457,6 +476,7 @@ private fun EditAmountDialog(
     onSave: (Long, Long, String?) -> Unit
 ) {
     val strings = LocalStrings.current
+    val focusManager = LocalFocusManager.current
     var amtInput by remember { mutableStateOf(MoneyFormatter.formatPaisaEditable(initialAmountPaisa)) }
     var paidInput by remember { mutableStateOf(MoneyFormatter.formatPaisaEditable(initialPaidPaisa)) }
     var noteInput by remember { mutableStateOf(initialNote) }
@@ -465,26 +485,51 @@ private fun EditAmountDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ScrollableDialogColumn {
                 OutlinedTextField(
                     value = amtInput,
                     onValueChange = { amtInput = it },
                     label = { Text(strings.totalAmountLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
                 OutlinedTextField(
                     value = paidInput,
                     onValueChange = { paidInput = it },
                     label = { Text(strings.paidAmountLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
                 OutlinedTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
                     label = { Text(strings.noteLabel) },
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { focusManager.clearFocus() }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
             }
         },

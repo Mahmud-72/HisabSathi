@@ -24,6 +24,7 @@ data class AppStrings(
     val navHome: String,
     val navDenaPaona: String,
     val navInbox: String,
+    val navHistory: String,
     val navStockReport: String,
     val navSettings: String,
     val myReceivable: String,
@@ -140,7 +141,24 @@ data class AppStrings(
     val qrPermissionNeeded: String,
     val grantCameraPermission: String,
     val shopSearchPlaceholder: String,
-    val searchShopBtn: String
+    val searchShopBtn: String,
+    val historyTitle: String,
+    val historySearchHint: String,
+    val historyAll: String,
+    val historyTransactions: String,
+    val historySms: String,
+    val historyStock: String,
+    val historyAudit: String,
+    val historyAllDates: String,
+    val historyToday: String,
+    val historyLast7Days: String,
+    val historyPickDate: String,
+    val historyEmpty: String,
+    val copyExactText: String,
+    val shareTextBtn: String,
+    val resendSmsBtn: String,
+    val smsCopiedNotice: String,
+    val smsLoggedNotice: String
 )
 
 val BengaliStrings = AppStrings(
@@ -153,6 +171,7 @@ val BengaliStrings = AppStrings(
     navHome = "হোম",
     navDenaPaona = "দেনা-পাওনা",
     navInbox = "অনুমোদন",
+    navHistory = "হিস্ট্রি",
     navStockReport = "স্টক ও রিপোর্ট",
     navSettings = "সেটিংস",
     myReceivable = "আমার পাওনা",
@@ -269,7 +288,24 @@ val BengaliStrings = AppStrings(
     qrPermissionNeeded = "দোকানের QR কোড স্ক্যান করতে ক্যামেরার অনুমতি প্রয়োজন।",
     grantCameraPermission = "ক্যামেরার অনুমতি দিন",
     shopSearchPlaceholder = "দোকানের মোবাইল নম্বর (যেমন 017...)",
-    searchShopBtn = "দোকান খুঁজুন"
+    searchShopBtn = "দোকান খুঁজুন",
+    historyTitle = "দৈনিক হিস্ট্রি ও SMS",
+    historySearchHint = "নাম, নম্বর, SMS টেক্সট বা নোট খুঁজুন...",
+    historyAll = "সব",
+    historyTransactions = "লেনদেন",
+    historySms = "SMS",
+    historyStock = "স্টক",
+    historyAudit = "সংশোধন",
+    historyAllDates = "সব দিন",
+    historyToday = "আজ",
+    historyLast7Days = "গত ৭ দিন",
+    historyPickDate = "তারিখ বাছুন",
+    historyEmpty = "নির্বাচিত ফিল্টারে কোনো হিস্ট্রি পাওয়া যায়নি।",
+    copyExactText = "হুবহু কপি করুন",
+    shareTextBtn = "শেয়ার",
+    resendSmsBtn = "আবার SMS পাঠান",
+    smsCopiedNotice = "হুবহু SMS কপি ও হিস্ট্রিতে সংরক্ষিত হয়েছে",
+    smsLoggedNotice = "পাঠানো SMS-এর হুবহু টেক্সট হিস্ট্রিতে সংরক্ষিত হয়েছে"
 )
 
 val EnglishStrings = AppStrings(
@@ -282,6 +318,7 @@ val EnglishStrings = AppStrings(
     navHome = "Home",
     navDenaPaona = "Dena-Paona",
     navInbox = "Approvals",
+    navHistory = "History",
     navStockReport = "Stock & Reports",
     navSettings = "Settings",
     myReceivable = "Receivable",
@@ -398,7 +435,24 @@ val EnglishStrings = AppStrings(
     qrPermissionNeeded = "Camera permission is required to scan a shop QR code.",
     grantCameraPermission = "Allow Camera",
     shopSearchPlaceholder = "Shop mobile number (e.g. 017...)",
-    searchShopBtn = "Search Shop"
+    searchShopBtn = "Search Shop",
+    historyTitle = "Daily History & SMS",
+    historySearchHint = "Search name, phone, SMS text or note...",
+    historyAll = "All",
+    historyTransactions = "Transactions",
+    historySms = "SMS",
+    historyStock = "Stock",
+    historyAudit = "Audit",
+    historyAllDates = "All Days",
+    historyToday = "Today",
+    historyLast7Days = "Last 7 Days",
+    historyPickDate = "Pick Date",
+    historyEmpty = "No history entries found for the selected filters.",
+    copyExactText = "Copy Exact Text",
+    shareTextBtn = "Share",
+    resendSmsBtn = "Resend SMS",
+    smsCopiedNotice = "Exact SMS copied & logged to History",
+    smsLoggedNotice = "Exact SMS text logged to History"
 )
 
 val LocalStrings = staticCompositionLocalOf { BengaliStrings }

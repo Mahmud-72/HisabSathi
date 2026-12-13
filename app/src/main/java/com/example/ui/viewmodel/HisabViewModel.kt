@@ -15,6 +15,7 @@ import com.example.data.local.PartyType
 import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxDirection
+import com.example.data.local.SmsLogEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncQueueEntity
 import com.example.data.local.SyncQueueStatus
@@ -55,6 +56,7 @@ data class HisabUiState(
     val products: List<ProductEntity> = emptyList(),
     val stockMovements: List<StockMovementEntity> = emptyList(),
     val auditLogs: List<AuditLogEntity> = emptyList(),
+    val smsLogs: List<SmsLogEntity> = emptyList(),
     val syncQueue: List<SyncQueueEntity> = emptyList(),
     val syncBanner: SyncBannerState = SyncBannerState(),
     val dashboardSummary: DashboardSummary = DashboardSummary(0L, 0L, 0L, 0, 0, 0L, 0L, 0L, 0L, 0L),
@@ -72,6 +74,7 @@ private data class LocalDataSlice(
     val products: List<ProductEntity>,
     val movements: List<StockMovementEntity>,
     val auditLogs: List<AuditLogEntity>,
+    val smsLogs: List<SmsLogEntity>,
     val syncQueue: List<SyncQueueEntity>
 )
 
@@ -122,6 +125,7 @@ class HisabViewModel(
             products = products,
             movements = emptyList(),
             auditLogs = emptyList(),
+            smsLogs = emptyList(),
             syncQueue = emptyList()
         )
     }
@@ -130,11 +134,13 @@ class HisabViewModel(
         coreSliceFlow,
         repository.observeStockMovements(currentUserId),
         repository.observeAuditLogs(currentUserId),
+        repository.observeSmsLogs(currentUserId),
         repository.observeSyncQueue(currentUserId)
-    ) { core, movements, auditLogs, syncQueue ->
+    ) { core, movements, auditLogs, smsLogs, syncQueue ->
         core.copy(
             movements = movements,
             auditLogs = auditLogs,
+            smsLogs = smsLogs,
             syncQueue = syncQueue
         )
     }
@@ -187,6 +193,7 @@ class HisabViewModel(
             products = slice.products,
             stockMovements = slice.movements,
             auditLogs = slice.auditLogs,
+            smsLogs = slice.smsLogs,
             syncQueue = slice.syncQueue,
             syncBanner = SyncBannerState(
                 queuedCount = queuedCount,
@@ -251,7 +258,11 @@ class HisabViewModel(
         partyType: PartyType,
         onSaved: (PartyEntity) -> Unit = {}
     ) {
-        val bizId = uiState.value.activeBusiness?.id ?: return
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id
+        if (bizId.isNullOrBlank()) {
+            transientState.update { it.copy(errorMessage = "কোনো সক্রিয় ব্যবসা পাওয়া যায়নি।") }
+            return
+        }
         viewModelScope.launch {
             repository.saveParty(id, bizId, name, phone, address, note, partyType)
                 .onSuccess { onSaved(it) }
@@ -297,7 +308,11 @@ class HisabViewModel(
         stockQtyDelta: Long = 0L,
         onSaved: () -> Unit = {}
     ) {
-        val bizId = uiState.value.activeBusiness?.id ?: return
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id
+        if (bizId.isNullOrBlank()) {
+            transientState.update { it.copy(errorMessage = "কোনো সক্রিয় ব্যবসা পাওয়া যায়নি।") }
+            return
+        }
         viewModelScope.launch {
             repository.recordLedgerTransaction(
                 businessId = bizId,
@@ -407,7 +422,11 @@ class HisabViewModel(
         lowStockThreshold: Long,
         onSaved: () -> Unit = {}
     ) {
-        val bizId = uiState.value.activeBusiness?.id ?: return
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id
+        if (bizId.isNullOrBlank()) {
+            transientState.update { it.copy(errorMessage = "কোনো সক্রিয় ব্যবসা পাওয়া যায়নি।") }
+            return
+        }
         viewModelScope.launch {
             repository.saveProduct(uuid, bizId, name, sku, unit, buyPricePaisa, sellPricePaisa, stockQty, lowStockThreshold)
                 .onSuccess { onSaved() }
@@ -416,9 +435,41 @@ class HisabViewModel(
     }
 
     fun adjustStock(productId: String, type: MovementType, qtyDelta: Long, note: String?) {
-        val bizId = uiState.value.activeBusiness?.id ?: return
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id
+        if (bizId.isNullOrBlank()) {
+            transientState.update { it.copy(errorMessage = "কোনো সক্রিয় ব্যবসা পাওয়া যায়নি।") }
+            return
+        }
         viewModelScope.launch {
             repository.adjustStock(bizId, productId, type, qtyDelta, note)
+                .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
+    fun recordSmsLog(
+        partyId: String?,
+        partyName: String,
+        phoneNumber: String,
+        templateType: String,
+        messageBody: String,
+        deliveryChannel: String = "SMS_APP",
+        relatedAmountPaisa: Long = 0L,
+        balanceDuePaisa: Long = 0L,
+        onSaved: () -> Unit = {}
+    ) {
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id ?: ""
+        viewModelScope.launch {
+            repository.recordSmsLog(
+                businessId = bizId,
+                partyId = partyId,
+                partyName = partyName,
+                phoneNumber = phoneNumber,
+                templateType = templateType,
+                messageBody = messageBody,
+                deliveryChannel = deliveryChannel,
+                relatedAmountPaisa = relatedAmountPaisa,
+                balanceDuePaisa = balanceDuePaisa
+            ).onSuccess { onSaved() }
                 .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
         }
     }

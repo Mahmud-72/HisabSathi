@@ -7,6 +7,7 @@ import com.example.data.local.LedgerTransactionEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTransactionEntity
+import com.example.data.local.SmsLogEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.google.firebase.Timestamp
@@ -37,33 +38,33 @@ object FirestoreMappers {
 
     fun BusinessEntity.toCreateMap(): Map<String, Any> = nonNullMap(
         "ownerUid" to ownerUid,
-        "name" to name.take(80),
-        "phone" to phone?.takeIf { it.isNotBlank() }?.take(24),
-        "address" to address?.takeIf { it.isNotBlank() }?.take(200),
+        "name" to name.take(200),
+        "phone" to phone?.takeIf { it.isNotBlank() }?.take(40),
+        "address" to address?.takeIf { it.isNotBlank() }?.take(1000),
         "defaultBusiness" to defaultBusiness,
         "discoverable" to discoverable,
-        "qrToken" to qrToken.take(128),
+        "qrToken" to qrToken.take(200),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
     fun BusinessEntity.toUpdateMap(): Map<String, Any> = nonNullMap(
-        "name" to name.take(80),
-        "phone" to phone?.takeIf { it.isNotBlank() }?.take(24),
-        "address" to address?.takeIf { it.isNotBlank() }?.take(200),
+        "name" to name.take(200),
+        "phone" to phone?.takeIf { it.isNotBlank() }?.take(40),
+        "address" to address?.takeIf { it.isNotBlank() }?.take(1000),
         "defaultBusiness" to defaultBusiness,
         "discoverable" to discoverable,
-        "qrToken" to qrToken.take(128),
+        "qrToken" to qrToken.take(200),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
     fun PartyEntity.toCreateMap(): Map<String, Any> = nonNullMap(
         "ownerUid" to ownerUid,
         "businessId" to businessId,
-        "name" to name.take(80),
-        "phone" to phone?.takeIf { it.isNotBlank() }?.take(24),
-        "address" to address?.takeIf { it.isNotBlank() }?.take(200),
-        "note" to note?.takeIf { it.isNotBlank() }?.take(300),
+        "name" to name.take(200),
+        "phone" to phone?.takeIf { it.isNotBlank() }?.take(40),
+        "address" to address?.takeIf { it.isNotBlank() }?.take(1000),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
         "partyType" to partyType,
         "counterpartyUid" to counterpartyUid?.takeIf { it.isNotBlank() },
         "linkedShopId" to linkedShopId?.takeIf { it.isNotBlank() },
@@ -72,10 +73,10 @@ object FirestoreMappers {
     )
 
     fun PartyEntity.toUpdateMap(): Map<String, Any> = nonNullMap(
-        "name" to name.take(80),
-        "phone" to phone?.takeIf { it.isNotBlank() }?.take(24),
-        "address" to address?.takeIf { it.isNotBlank() }?.take(200),
-        "note" to note?.takeIf { it.isNotBlank() }?.take(300),
+        "name" to name.take(200),
+        "phone" to phone?.takeIf { it.isNotBlank() }?.take(40),
+        "address" to address?.takeIf { it.isNotBlank() }?.take(1000),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
         "partyType" to partyType,
         "counterpartyUid" to counterpartyUid?.takeIf { it.isNotBlank() },
         "linkedShopId" to linkedShopId?.takeIf { it.isNotBlank() },
@@ -91,8 +92,8 @@ object FirestoreMappers {
         "paidPaisa" to paidPaisa,
         "duePaisa" to duePaisa,
         "txDateEpochMs" to txDateEpochMs,
-        "note" to note?.takeIf { it.isNotBlank() }?.take(300),
-        "productSummary" to productSummary?.takeIf { it.isNotBlank() }?.take(200),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
+        "productSummary" to productSummary?.takeIf { it.isNotBlank() }?.take(1000),
         "version" to version,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
@@ -105,8 +106,8 @@ object FirestoreMappers {
         "paidPaisa" to paidPaisa,
         "duePaisa" to duePaisa,
         "txDateEpochMs" to txDateEpochMs,
-        "note" to note?.takeIf { it.isNotBlank() }?.take(300),
-        "productSummary" to productSummary?.takeIf { it.isNotBlank() }?.take(200),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
+        "productSummary" to productSummary?.takeIf { it.isNotBlank() }?.take(1000),
         "version" to version,
         "updatedAt" to FieldValue.serverTimestamp()
     )
@@ -114,9 +115,9 @@ object FirestoreMappers {
     fun ProductEntity.toCreateMap(): Map<String, Any> = nonNullMap(
         "ownerUid" to ownerUid,
         "businessId" to businessId,
-        "name" to name.take(80),
-        "sku" to sku?.takeIf { it.isNotBlank() }?.take(40),
-        "unit" to unit.take(20),
+        "name" to name.take(200),
+        "sku" to sku?.takeIf { it.isNotBlank() }?.take(100),
+        "unit" to unit.take(40),
         "buyPricePaisa" to buyPricePaisa,
         "sellPricePaisa" to sellPricePaisa,
         "stockQty" to stockQty,
@@ -126,9 +127,9 @@ object FirestoreMappers {
     )
 
     fun ProductEntity.toUpdateMap(): Map<String, Any> = nonNullMap(
-        "name" to name.take(80),
-        "sku" to sku?.takeIf { it.isNotBlank() }?.take(40),
-        "unit" to unit.take(20),
+        "name" to name.take(200),
+        "sku" to sku?.takeIf { it.isNotBlank() }?.take(100),
+        "unit" to unit.take(40),
         "buyPricePaisa" to buyPricePaisa,
         "sellPricePaisa" to sellPricePaisa,
         "stockQty" to stockQty,
@@ -142,7 +143,7 @@ object FirestoreMappers {
         "productId" to productId,
         "movementType" to movementType,
         "qtyDelta" to qtyDelta,
-        "note" to note?.takeIf { it.isNotBlank() }?.take(200),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
         "occurredAtEpochMs" to occurredAtEpochMs,
         "createdAt" to FieldValue.serverTimestamp()
     )
@@ -151,27 +152,42 @@ object FirestoreMappers {
         "ownerUid" to ownerUid,
         "targetUuid" to targetUuid,
         "entityType" to entityType,
-        "action" to action.take(40),
-        "previousSummary" to previousSummary.take(400),
-        "newSummary" to newSummary.take(400),
+        "action" to action.take(80),
+        "previousSummary" to previousSummary.take(2000),
+        "newSummary" to newSummary.take(2000),
         "actorUid" to actorUid,
         "occurredAtEpochMs" to occurredAtEpochMs,
+        "createdAt" to FieldValue.serverTimestamp()
+    )
+
+    fun SmsLogEntity.toCreateMap(): Map<String, Any> = nonNullMap(
+        "ownerUid" to ownerUid,
+        "businessId" to businessId,
+        "partyId" to partyId?.takeIf { it.isNotBlank() },
+        "partyName" to partyName.take(200),
+        "phoneNumber" to phoneNumber.take(40),
+        "templateType" to templateType,
+        "messageBody" to messageBody.take(4000),
+        "deliveryChannel" to deliveryChannel,
+        "relatedAmountPaisa" to relatedAmountPaisa,
+        "balanceDuePaisa" to balanceDuePaisa,
+        "sentAtEpochMs" to sentAtEpochMs,
         "createdAt" to FieldValue.serverTimestamp()
     )
 
     fun SharedTransactionEntity.toCreateMap(): Map<String, Any> = nonNullMap(
         "merchantUid" to merchantUid,
         "merchantBusinessId" to merchantBusinessId,
-        "merchantName" to merchantName.take(80),
+        "merchantName" to merchantName.take(200),
         "customerUid" to customerUid,
-        "customerName" to customerName.take(80),
-        "customerPhone" to customerPhone?.takeIf { it.isNotBlank() }?.take(24),
+        "customerName" to customerName.take(200),
+        "customerPhone" to customerPhone?.takeIf { it.isNotBlank() }?.take(40),
         "createdByUid" to createdByUid,
         "entryDirection" to entryDirection,
         "amountPaisa" to amountPaisa,
         "paidPaisa" to paidPaisa,
-        "itemDescription" to itemDescription?.takeIf { it.isNotBlank() }?.take(240),
-        "note" to note?.takeIf { it.isNotBlank() }?.take(300),
+        "itemDescription" to itemDescription?.takeIf { it.isNotBlank() }?.take(1000),
+        "note" to note?.takeIf { it.isNotBlank() }?.take(2000),
         "txDateEpochMs" to txDateEpochMs,
         "status" to "PENDING_APPROVAL",
         "version" to 1L,
@@ -286,6 +302,62 @@ object FirestoreMappers {
             syncStatus = SyncStatus.SYNCED.name,
             createdAtMs = created,
             updatedAtMs = updated
+        )
+    }
+
+    fun mapStockMovementFromDoc(id: String, data: Map<String, Any?>): StockMovementEntity {
+        val occurred = (data["occurredAtEpochMs"] as? Number)?.toLong()
+            ?: (data["createdAt"] as? Timestamp)?.toDate()?.time
+            ?: System.currentTimeMillis()
+        return StockMovementEntity(
+            id = id,
+            ownerUid = data["ownerUid"] as? String ?: "",
+            businessId = data["businessId"] as? String ?: "",
+            productId = data["productId"] as? String ?: "",
+            movementType = data["movementType"] as? String ?: "IN",
+            qtyDelta = (data["qtyDelta"] as? Number)?.toLong() ?: 0L,
+            note = data["note"] as? String,
+            occurredAtEpochMs = occurred,
+            syncStatus = SyncStatus.SYNCED.name
+        )
+    }
+
+    fun mapAuditLogFromDoc(id: String, data: Map<String, Any?>): AuditLogEntity {
+        val occurred = (data["occurredAtEpochMs"] as? Number)?.toLong()
+            ?: (data["createdAt"] as? Timestamp)?.toDate()?.time
+            ?: System.currentTimeMillis()
+        return AuditLogEntity(
+            id = id,
+            ownerUid = data["ownerUid"] as? String ?: "",
+            targetUuid = data["targetUuid"] as? String ?: "",
+            entityType = data["entityType"] as? String ?: "",
+            action = data["action"] as? String ?: "",
+            previousSummary = data["previousSummary"] as? String ?: "",
+            newSummary = data["newSummary"] as? String ?: "",
+            actorUid = data["actorUid"] as? String ?: "",
+            occurredAtEpochMs = occurred,
+            syncStatus = SyncStatus.SYNCED.name
+        )
+    }
+
+    fun mapSmsLogFromDoc(id: String, data: Map<String, Any?>): SmsLogEntity {
+        val created = (data["createdAt"] as? Timestamp)?.toDate()?.time ?: System.currentTimeMillis()
+        val sentAt = (data["sentAtEpochMs"] as? Number)?.toLong() ?: created
+        return SmsLogEntity(
+            id = id,
+            ownerUid = data["ownerUid"] as? String ?: "",
+            businessId = data["businessId"] as? String ?: "",
+            partyId = data["partyId"] as? String,
+            partyName = data["partyName"] as? String ?: "",
+            phoneNumber = data["phoneNumber"] as? String ?: "",
+            templateType = data["templateType"] as? String ?: "CUSTOM",
+            messageBody = data["messageBody"] as? String ?: "",
+            deliveryChannel = data["deliveryChannel"] as? String ?: "SMS_APP",
+            relatedAmountPaisa = (data["relatedAmountPaisa"] as? Number)?.toLong() ?: 0L,
+            balanceDuePaisa = (data["balanceDuePaisa"] as? Number)?.toLong() ?: 0L,
+            sentAtEpochMs = sentAt,
+            syncStatus = SyncStatus.SYNCED.name,
+            createdAtMs = created
         )
     }
 }

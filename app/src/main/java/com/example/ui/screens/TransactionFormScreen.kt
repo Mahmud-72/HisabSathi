@@ -9,13 +9,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,6 +39,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,13 +53,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
@@ -64,6 +74,7 @@ import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
 import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTxDirection
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import kotlin.math.max
@@ -75,6 +86,8 @@ fun TransactionFormScreen(
     initialPartyId: String?,
     initialType: String,
     initialSharedMode: Boolean,
+    newlyCreatedPartyId: String? = null,
+    onConsumeCreatedPartyId: () -> Unit = {},
     onBack: () -> Unit,
     onOpenLinkShop: () -> Unit,
     onOpenAddParty: (PartyType) -> Unit,
@@ -102,6 +115,7 @@ fun TransactionFormScreen(
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val lang = state.preferences.language
+    val focusManager = LocalFocusManager.current
 
     BackHandler(onBack = onBack)
 
@@ -140,16 +154,52 @@ fun TransactionFormScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val availableParties = remember(state.parties, activeBizId, isSharedMode) {
+    LaunchedEffect(newlyCreatedPartyId, state.parties) {
+        if (!newlyCreatedPartyId.isNullOrBlank()) {
+            val match = state.parties.firstOrNull { it.id == newlyCreatedPartyId }
+            if (match != null) {
+                selectedParty = match
+                val pType = PartyType.safeParse(match.partyType)
+                if (pType == PartyType.LINKED_SHOP) {
+                    isSharedMode = true
+                } else {
+                    isSharedMode = false
+                    if (pType == PartyType.SUPPLIER &&
+                        selectedLedgerType != LedgerTxType.PURCHASE &&
+                        selectedLedgerType != LedgerTxType.SUPPLIER_PAYMENT
+                    ) {
+                        selectedLedgerType = LedgerTxType.PURCHASE
+                    } else if (pType == PartyType.CUSTOMER &&
+                        (selectedLedgerType == LedgerTxType.PURCHASE || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)
+                    ) {
+                        selectedLedgerType = LedgerTxType.CREDIT_SALE
+                    }
+                }
+                validationError = null
+                onConsumeCreatedPartyId()
+            }
+        }
+    }
+
+    val isSupplierPreferredType = !isSharedMode &&
+        (selectedLedgerType == LedgerTxType.PURCHASE || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)
+
+    val availableParties = remember(state.parties, activeBizId, isSharedMode, isSupplierPreferredType) {
         if (isSharedMode) {
             state.parties.filter {
                 PartyType.safeParse(it.partyType) == PartyType.LINKED_SHOP ||
                     (it.businessId == activeBizId && !it.counterpartyUid.isNullOrBlank())
             }
         } else {
-            state.parties.filter {
-                it.businessId == activeBizId && PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP
-            }
+            val preferredType = if (isSupplierPreferredType) PartyType.SUPPLIER else PartyType.CUSTOMER
+            state.parties
+                .filter {
+                    it.businessId == activeBizId && PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP
+                }
+                .sortedWith(
+                    compareBy<PartyEntity> { PartyType.safeParse(it.partyType) != preferredType }
+                        .thenByDescending { it.updatedAtMs }
+                )
         }
     }
 
@@ -190,8 +240,10 @@ fun TransactionFormScreen(
     val canToggleSharedForParty = selectedParty?.counterpartyUid?.isNotBlank() == true
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Text(
                         if (isSharedMode) strings.shopRequest else strings.transactionFormTitle
@@ -209,6 +261,8 @@ fun TransactionFormScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -297,9 +351,44 @@ fun TransactionFormScreen(
                         )
                     }
                 }
+
+                val isCashOnlyReportType = selectedLedgerType == LedgerTxType.CASH_SALE ||
+                    selectedLedgerType == LedgerTxType.OTHER_INCOME ||
+                    selectedLedgerType == LedgerTxType.OTHER_EXPENSE
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isCashOnlyReportType) {
+                            if (lang == AppLanguage.BN)
+                                "নগদ বিক্রি ও অন্যান্য আয়-ব্যয় হোম ও রিপোর্টে যুক্ত হয়। দেনা-পাওনায় নিতে চাইলে 'বাকিতে বিক্রি', 'টাকা গ্রহণ', 'পণ্য কেনা' বা 'সাপ্লায়ারকে দেওয়া' বেছে নিন।"
+                            else
+                                "Cash sales & general income/expenses update Home & Reports. Choose Credit Sale, Cash Received, Purchase, or Supplier Payment to update Dena-Paona."
+                        } else {
+                            if (lang == AppLanguage.BN)
+                                "এই এন্ট্রিটি সরাসরি দেনা-পাওনা, পার্টির খাতা এবং হোম-রিপোর্টে যুক্ত হবে।"
+                            else
+                                "This entry updates Dena-Paona, the party ledger, and Home & Reports."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             // Party Selector
+            val targetNewPartyType = if (isSupplierPreferredType) PartyType.SUPPLIER else PartyType.CUSTOMER
+            val partyRoleLabel: (PartyEntity) -> String = { p ->
+                when (PartyType.safeParse(p.partyType)) {
+                    PartyType.CUSTOMER -> if (lang == AppLanguage.BN) "কাস্টমার" else "Customer"
+                    PartyType.SUPPLIER -> if (lang == AppLanguage.BN) "সাপ্লায়ার" else "Supplier"
+                    PartyType.LINKED_SHOP -> if (lang == AppLanguage.BN) "যুক্ত দোকান" else "Linked Shop"
+                }
+            }
+
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { showPartyDropdown = true },
@@ -317,11 +406,13 @@ fun TransactionFormScreen(
                     Text(
                         text = selectedParty?.let {
                             val phoneSuffix = if (!it.phone.isNullOrBlank()) " (${it.phone})" else ""
-                            "${it.name}$phoneSuffix"
+                            "${it.name}$phoneSuffix • [${partyRoleLabel(it)}]"
                         } ?: if (isSharedMode) {
                             if (lang == AppLanguage.BN) "যুক্ত দোকান বা ক্রেতা বাছুন" else "Select Linked Shop / Partner"
+                        } else if (isSupplierPreferredType) {
+                            if (lang == AppLanguage.BN) "সাপ্লায়ার বাছুন" else "Select Supplier"
                         } else {
-                            if (lang == AppLanguage.BN) "কাস্টমার / সাপ্লায়ার বাছুন (ঐচ্ছিক)" else "Select Customer / Supplier (Optional)"
+                            if (lang == AppLanguage.BN) "কাস্টমার / সাপ্লায়ার বাছুন" else "Select Customer / Supplier"
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -343,50 +434,65 @@ fun TransactionFormScreen(
                     }
                     availableParties.forEach { p ->
                         DropdownMenuItem(
-                            text = { Text("${p.name}${p.phone?.let { " • $it" } ?: ""}") },
+                            text = {
+                                Text("${p.name}${p.phone?.let { " • $it" } ?: ""} [${partyRoleLabel(p)}]")
+                            },
                             onClick = {
                                 selectedParty = p
                                 showPartyDropdown = false
                             }
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
+                        text = {
+                            Text(if (isSharedMode) strings.linkShopByPhoneOrQr else strings.addCustomerSupplier)
+                        },
+                        onClick = {
+                            showPartyDropdown = false
+                            if (isSharedMode) onOpenLinkShop() else onOpenAddParty(targetNewPartyType)
+                        }
+                    )
                 }
             }
 
-            if (availableParties.isEmpty()) {
-                Surface(
-                    color = hisabColors.pendingContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = if (availableParties.isEmpty()) hisabColors.pendingContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isSharedMode) {
+                    Text(
+                        text = if (availableParties.isEmpty()) {
+                            if (isSharedMode) {
                                 if (lang == AppLanguage.BN) "এখনো কোনো দোকান যুক্ত করা হয়নি।" else "No linked shops yet."
                             } else {
                                 if (lang == AppLanguage.BN) "দ্রুত কাস্টমার বা সাপ্লায়ার যোগ করুন।" else "Add a customer or supplier first."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = hisabColors.onPendingContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = {
-                                if (isSharedMode) onOpenLinkShop()
-                                else onOpenAddParty(
-                                    if (selectedLedgerType == LedgerTxType.PURCHASE || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)
-                                        PartyType.SUPPLIER
-                                    else PartyType.CUSTOMER
-                                )
-                            },
-                            modifier = Modifier.testTag("btn_quick_add_party_from_tx")
-                        ) {
-                            Text(if (isSharedMode) strings.linkShopByPhoneOrQr else strings.addCustomerSupplier)
-                        }
+                            }
+                        } else {
+                            if (isSharedMode) {
+                                if (lang == AppLanguage.BN) "নতুন দোকান যুক্ত করতে চান?" else "Need to link another shop?"
+                            } else {
+                                if (lang == AppLanguage.BN) "তালিকায় না থাকলে নতুন নাম যোগ করুন:" else "Not listed? Add a new contact:"
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (availableParties.isEmpty()) hisabColors.onPendingContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            if (isSharedMode) onOpenLinkShop()
+                            else onOpenAddParty(targetNewPartyType)
+                        },
+                        modifier = Modifier.testTag("btn_quick_add_party_from_tx")
+                    ) {
+                        Text(if (isSharedMode) strings.linkShopByPhoneOrQr else strings.addCustomerSupplier)
                     }
                 }
             }
@@ -462,11 +568,18 @@ fun TransactionFormScreen(
                                 }
                             },
                             label = { Text(strings.qtyLabel) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(0.9f)
+                                .bringIntoViewOnFocus()
                                 .testTag("tx_stock_qty_input")
                         )
                     }
@@ -489,11 +602,18 @@ fun TransactionFormScreen(
                         ) strings.paidAmountLabel else strings.totalAmountLabel
                     )
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus()
                     .testTag("tx_amount_input")
             )
 
@@ -505,11 +625,18 @@ fun TransactionFormScreen(
                         validationError = null
                     },
                     label = { Text(strings.paidAmountLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                         .testTag("tx_paid_input")
                 )
 
@@ -553,10 +680,15 @@ fun TransactionFormScreen(
                 value = itemDescInput,
                 onValueChange = { itemDescInput = it },
                 label = { Text(strings.itemDescLabel) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus()
                     .testTag("tx_item_desc_input")
             )
 
@@ -565,9 +697,14 @@ fun TransactionFormScreen(
                 onValueChange = { noteInput = it },
                 label = { Text(strings.noteLabel) },
                 minLines = 2,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = { focusManager.clearFocus() }
+                ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus(extraBottomDp = 96.dp)
                     .testTag("tx_note_input")
             )
 
@@ -651,6 +788,7 @@ fun TransactionFormScreen(
             ) {
                 Text(strings.save)
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 

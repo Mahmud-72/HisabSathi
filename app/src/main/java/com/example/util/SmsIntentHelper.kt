@@ -1,5 +1,7 @@
 package com.example.util
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -24,31 +26,84 @@ object SmsIntentHelper {
         currentDuePaisa: Long,
         dateMs: Long
     ): String {
+        val cleanShop = businessName.trim().ifEmpty {
+            if (lang == AppLanguage.BN) "হিসাবসাথী দোকান" else "HisabSathi Shop"
+        }
+        val cleanParty = partyName.trim().ifEmpty {
+            if (lang == AppLanguage.BN) "সম্মানিত গ্রাহক" else "Valued Customer"
+        }
         val dateStr = MoneyFormatter.formatDate(dateMs, lang)
+        val dateTimeStr = MoneyFormatter.formatDateTime(dateMs, lang)
         val amtStr = MoneyFormatter.formatPaisa(amountPaisa, lang)
         val dueStr = MoneyFormatter.formatPaisa(currentDuePaisa, lang)
 
         return if (lang == AppLanguage.BN) {
             when (templateType) {
-                SmsTemplateType.DUE_REMINDER ->
-                    "প্রিয় $partyName,\n$businessName-এ $dateStr তারিখ পর্যন্ত আপনার মোট বকেয়া $dueStr। সুবিধামতো পরিশোধ করার অনুরোধ রইল। ধন্যবাদ।"
-                SmsTemplateType.PAYMENT_RECEIPT ->
-                    "প্রিয় $partyName,\n$dateStr তারিখে $businessName-এ আপনার জমা $amtStr গ্রহণ করা হয়েছে। বর্তমান বকেয়া: $dueStr। ধন্যবাদ।"
-                SmsTemplateType.FULL_STATEMENT ->
-                    "হিসাব বিবরণী ($businessName)\nনাম: $partyName\nতারিখ: $dateStr\nশেষ লেনদেন: $amtStr\nবর্তমান নিট বকেয়া: $dueStr।"
-                SmsTemplateType.CUSTOMER_NOTICE ->
-                    "আসসালামু আলাইকুম $partyName,\nআমি $businessName থেকে বলছি। $dateStr তারিখের লেনদেন ($amtStr) হিসাবসাথী অ্যাপে পাঠানো হয়েছে; বর্তমান ব্যালেন্স $dueStr। অনুগ্রহ করে অ্যাপে যাচাই করুন।"
+                SmsTemplateType.DUE_REMINDER -> buildString {
+                    appendLine("[$cleanShop]")
+                    appendLine("আসসালামু আলাইকুম $cleanParty,")
+                    appendLine("তারিখ: $dateStr")
+                    appendLine("আপনার বর্তমান মোট বকেয়া: $dueStr।")
+                    appendLine("সুবিধামতো পরিশোধ করার জন্য অনুরোধ রইল।")
+                    append("ধন্যবাদ — $cleanShop")
+                }
+                SmsTemplateType.PAYMENT_RECEIPT -> buildString {
+                    appendLine("[$cleanShop — জমা রসিদ]")
+                    appendLine("প্রিয় $cleanParty,")
+                    appendLine("সময়: $dateTimeStr")
+                    appendLine("জমা প্রাপ্তি: $amtStr")
+                    appendLine("বর্তমান নিট বকেয়া: $dueStr")
+                    append("ধন্যবাদ — $cleanShop")
+                }
+                SmsTemplateType.FULL_STATEMENT -> buildString {
+                    appendLine("[$cleanShop — হিসাব বিবরণী]")
+                    appendLine("নাম: $cleanParty")
+                    appendLine("তারিখ: $dateStr")
+                    appendLine("সর্বশেষ লেনদেন: $amtStr")
+                    appendLine("বর্তমান নিট বকেয়া: $dueStr")
+                    append("সঠিক হিসাবের জন্য সংরক্ষণ করুন — $cleanShop")
+                }
+                SmsTemplateType.CUSTOMER_NOTICE -> buildString {
+                    appendLine("[$cleanShop — হিসাব বার্তা]")
+                    appendLine("আসসালামু আলাইকুম $cleanParty,")
+                    appendLine("$dateStr তারিখের লেনদেন ($amtStr) হিসাবসাথীতে যুক্ত করা হয়েছে।")
+                    appendLine("বর্তমান নিট ব্যালেন্স: $dueStr।")
+                    append("অনুগ্রহ করে অ্যাপে যাচাই করুন — $cleanShop")
+                }
             }
         } else {
             when (templateType) {
-                SmsTemplateType.DUE_REMINDER ->
-                    "Dear $partyName, your current due at $businessName as of $dateStr is $dueStr. Please pay at your convenience. Thank you."
-                SmsTemplateType.PAYMENT_RECEIPT ->
-                    "Dear $partyName, received $amtStr at $businessName on $dateStr. Remaining balance: $dueStr. Thank you."
-                SmsTemplateType.FULL_STATEMENT ->
-                    "Statement ($businessName)\nName: $partyName\nDate: $dateStr\nLast Entry: $amtStr\nCurrent Balance: $dueStr."
-                SmsTemplateType.CUSTOMER_NOTICE ->
-                    "Hello $partyName, I have sent a ledger entry ($amtStr) on $dateStr in HisabSathi (Balance: $dueStr). Please review and approve in the app."
+                SmsTemplateType.DUE_REMINDER -> buildString {
+                    appendLine("[$cleanShop]")
+                    appendLine("Dear $cleanParty,")
+                    appendLine("Date: $dateStr")
+                    appendLine("Your current total due is $dueStr.")
+                    appendLine("Kindly arrange payment at your convenience.")
+                    append("Thank you — $cleanShop")
+                }
+                SmsTemplateType.PAYMENT_RECEIPT -> buildString {
+                    appendLine("[$cleanShop — Payment Receipt]")
+                    appendLine("Dear $cleanParty,")
+                    appendLine("Time: $dateTimeStr")
+                    appendLine("Amount Received: $amtStr")
+                    appendLine("Remaining Due: $dueStr")
+                    append("Thank you — $cleanShop")
+                }
+                SmsTemplateType.FULL_STATEMENT -> buildString {
+                    appendLine("[$cleanShop — Account Statement]")
+                    appendLine("Name: $cleanParty")
+                    appendLine("Date: $dateStr")
+                    appendLine("Latest Entry: $amtStr")
+                    appendLine("Net Balance Due: $dueStr")
+                    append("Regards — $cleanShop")
+                }
+                SmsTemplateType.CUSTOMER_NOTICE -> buildString {
+                    appendLine("[$cleanShop — Ledger Notice]")
+                    appendLine("Hello $cleanParty,")
+                    appendLine("Your transaction ($amtStr) on $dateStr has been recorded in HisabSathi.")
+                    appendLine("Current Net Balance: $dueStr")
+                    append("Please review in the app — $cleanShop")
+                }
             }
         }
     }
@@ -68,6 +123,31 @@ object SmsIntentHelper {
         }
         return runCatching {
             context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun shareSmsText(context: Context, title: String, messageBody: String): Boolean {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, messageBody)
+        }
+        val chooser = Intent.createChooser(sendIntent, title)
+        if (context !is android.app.Activity) {
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun copyToClipboard(context: Context, label: String, text: String): Boolean {
+        return runCatching {
+            val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return false
+            manager.setPrimaryClip(ClipData.newPlainText(label, text))
             true
         }.getOrDefault(false)
     }

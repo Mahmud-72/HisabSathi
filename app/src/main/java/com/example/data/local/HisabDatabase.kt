@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -14,9 +16,10 @@ import androidx.room.RoomDatabase
         ProductEntity::class,
         StockMovementEntity::class,
         AuditLogEntity::class,
-        SyncQueueEntity::class
+        SyncQueueEntity::class,
+        SmsLogEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class HisabDatabase : RoomDatabase() {
@@ -27,8 +30,39 @@ abstract class HisabDatabase : RoomDatabase() {
     abstract fun productDao(): ProductDao
     abstract fun auditLogDao(): AuditLogDao
     abstract fun syncQueueDao(): SyncQueueDao
+    abstract fun smsLogDao(): SmsLogDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sms_logs` (
+                        `id` TEXT NOT NULL,
+                        `ownerUid` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `partyId` TEXT,
+                        `partyName` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `templateType` TEXT NOT NULL,
+                        `messageBody` TEXT NOT NULL,
+                        `deliveryChannel` TEXT NOT NULL,
+                        `relatedAmountPaisa` INTEGER NOT NULL,
+                        `balanceDuePaisa` INTEGER NOT NULL,
+                        `sentAtEpochMs` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_logs_ownerUid` ON `sms_logs` (`ownerUid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_logs_businessId` ON `sms_logs` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_logs_partyId` ON `sms_logs` (`partyId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_logs_sentAtEpochMs` ON `sms_logs` (`sentAtEpochMs`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: HisabDatabase? = null
 
@@ -38,7 +72,9 @@ abstract class HisabDatabase : RoomDatabase() {
                     context.applicationContext,
                     HisabDatabase::class.java,
                     "hisabsathi_offline.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it }
             }
         }
     }

@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -42,11 +44,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
@@ -55,6 +60,8 @@ import com.example.core.i18n.MoneyFormatter
 import com.example.data.local.LedgerTxType
 import com.example.data.local.MovementType
 import com.example.data.local.ProductEntity
+import com.example.ui.components.ScrollableDialogColumn
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.util.PdfStatementGenerator
@@ -94,6 +101,7 @@ fun StockAndReportsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -462,6 +470,7 @@ private fun ProductFormDialog(
     onSave: (name: String, sku: String?, unit: String, buy: Long, sell: Long, qty: Long, low: Long) -> Unit
 ) {
     val strings = LocalStrings.current
+    val focusManager = LocalFocusManager.current
     var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
     var unit by remember(existing) { mutableStateOf(existing?.unit ?: "pcs") }
     var buyInput by remember(existing) {
@@ -477,53 +486,90 @@ private fun ProductFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) strings.addProduct else strings.edit) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableDialogColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(strings.nameLabel) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                     singleLine = true,
-                    modifier = Modifier.testTag("product_name_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("product_name_input")
                 )
                 OutlinedTextField(
                     value = buyInput,
                     onValueChange = { buyInput = it },
                     label = { Text(strings.buyPriceLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                     singleLine = true,
-                    modifier = Modifier.testTag("product_buy_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("product_buy_input")
                 )
                 OutlinedTextField(
                     value = sellInput,
                     onValueChange = { sellInput = it },
                     label = { Text(strings.sellPriceLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                     singleLine = true,
-                    modifier = Modifier.testTag("product_sell_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("product_sell_input")
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = qtyInput,
                         onValueChange = { qtyInput = it.filter { ch -> ch.isDigit() } },
                         label = { Text(strings.stockQtyLabel) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Right) }),
                         singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("product_qty_input")
+                        modifier = Modifier
+                            .weight(1f)
+                            .bringIntoViewOnFocus()
+                            .testTag("product_qty_input")
                     )
                     OutlinedTextField(
                         value = unit,
                         onValueChange = { unit = it },
                         label = { Text("Unit") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                         singleLine = true,
-                        modifier = Modifier.weight(0.7f)
+                        modifier = Modifier
+                            .weight(0.7f)
+                            .bringIntoViewOnFocus()
                     )
                 }
                 OutlinedTextField(
                     value = lowInput,
                     onValueChange = { lowInput = it.filter { ch -> ch.isDigit() } },
                     label = { Text(strings.lowStockAlert) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
             }
         },
@@ -556,6 +602,7 @@ private fun StockAdjustDialog(
     onConfirm: (qtyDelta: Long, note: String?) -> Unit
 ) {
     val strings = LocalStrings.current
+    val focusManager = LocalFocusManager.current
     var qtyInput by remember { mutableStateOf("1") }
     var noteInput by remember { mutableStateOf("") }
 
@@ -565,19 +612,31 @@ private fun StockAdjustDialog(
             Text("${product.name} — ${if (type == MovementType.IN) strings.stockIn else strings.stockOut}")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ScrollableDialogColumn {
                 OutlinedTextField(
                     value = qtyInput,
                     onValueChange = { qtyInput = it.filter { ch -> ch.isDigit() }.take(6) },
                     label = { Text(strings.qtyLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
                 OutlinedTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
                     label = { Text(strings.noteLabel) },
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
                 )
             }
         },

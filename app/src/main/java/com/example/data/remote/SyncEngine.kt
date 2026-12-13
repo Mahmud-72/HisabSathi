@@ -164,10 +164,10 @@ class SyncEngine(
                     val payload = mapOf(
                         "ownerUid" to biz.ownerUid,
                         "businessId" to biz.id,
-                        "shopName" to biz.name.take(80),
-                        "phoneNormalized" to normalizedPhone.take(20),
-                        "address" to biz.address?.takeIf { it.isNotBlank() }?.take(200),
-                        "qrToken" to biz.qrToken.take(128),
+                        "shopName" to biz.name.take(200),
+                        "phoneNormalized" to normalizedPhone.take(40),
+                        "address" to biz.address?.takeIf { it.isNotBlank() }?.take(1000),
+                        "qrToken" to biz.qrToken.take(200),
                         "discoverable" to true,
                         "updatedAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null } as Map<String, Any>
@@ -233,7 +233,7 @@ class SyncEngine(
                         "productId" to decoded.productId,
                         "movementType" to decoded.movementType,
                         "qtyDelta" to decoded.qtyDelta,
-                        "note" to decoded.note?.takeIf { it.isNotBlank() }?.take(200),
+                        "note" to decoded.note?.takeIf { it.isNotBlank() }?.take(2000),
                         "occurredAtEpochMs" to decoded.occurredAtEpochMs,
                         "createdAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null } as Map<String, Any>
@@ -249,9 +249,9 @@ class SyncEngine(
                         "ownerUid" to ownerUid,
                         "targetUuid" to decoded.targetUuid,
                         "entityType" to decoded.entityType,
-                        "action" to decoded.action.take(40),
-                        "previousSummary" to decoded.previousSummary.take(400),
-                        "newSummary" to decoded.newSummary.take(400),
+                        "action" to decoded.action.take(80),
+                        "previousSummary" to decoded.previousSummary.take(2000),
+                        "newSummary" to decoded.newSummary.take(2000),
                         "actorUid" to decoded.actorUid,
                         "occurredAtEpochMs" to decoded.occurredAtEpochMs,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -262,6 +262,18 @@ class SyncEngine(
 
             SyncEntityType.SHARED_TX -> {
                 executeSharedTxOp(ownerUid, item, operation)
+            }
+
+            SyncEntityType.SMS_LOG -> {
+                val smsLog = localDb.smsLogDao().getById(item.entityUuid)
+                val docRef = userDoc.collection("sms_logs").document(item.entityUuid)
+                if (operation == SyncOperation.DELETE || smsLog == null) {
+                    docRef.delete().await()
+                } else {
+                    if (!docRef.get().await().exists()) {
+                        docRef.set(smsLog.toCreateMap()).await()
+                    }
+                }
             }
         }
     }
@@ -334,7 +346,7 @@ class SyncEngine(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (!payload.proposedNote.isNullOrBlank()) {
-                    updateMap["proposedNote"] = payload.proposedNote.take(300)
+                    updateMap["proposedNote"] = payload.proposedNote.take(2000)
                 }
                 docRef.update(updateMap).await()
             }
@@ -417,6 +429,11 @@ class SyncEngine(
             SyncEntityType.PRODUCT -> {
                 localDb.productDao().getByUuid(uuid)?.let {
                     localDb.productDao().upsert(it.copy(syncStatus = status.name))
+                }
+            }
+            SyncEntityType.SMS_LOG -> {
+                localDb.smsLogDao().getById(uuid)?.let {
+                    localDb.smsLogDao().upsert(it.copy(syncStatus = status.name))
                 }
             }
             else -> Unit

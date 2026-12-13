@@ -6,15 +6,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.MarkEmailUnread
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
@@ -32,6 +33,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,6 +71,7 @@ import com.example.ui.navigation.HisabRoute
 import com.example.ui.screens.ApprovalInboxScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DenaPaonaScreen
+import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.PartyFormScreen
 import com.example.ui.screens.PartyLedgerScreen
 import com.example.ui.screens.QrCodeScreen
@@ -195,6 +198,8 @@ private fun AuthenticatedShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
+    var denaPaonaTabEvent by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var denaPaonaRequestSeq by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(state.errorMessage, state.statusMessage) {
         val msg = state.errorMessage ?: state.statusMessage
@@ -208,8 +213,8 @@ private fun AuthenticatedShell(
         dest.hasRoute<HisabRoute.Dashboard>() ||
             dest.hasRoute<HisabRoute.DenaPaona>() ||
             dest.hasRoute<HisabRoute.ApprovalInbox>() ||
-            dest.hasRoute<HisabRoute.StockAndReports>() ||
-            dest.hasRoute<HisabRoute.Settings>()
+            dest.hasRoute<HisabRoute.History>() ||
+            dest.hasRoute<HisabRoute.StockAndReports>()
     } ?: true
 
     val topNavItems = listOf(
@@ -222,8 +227,8 @@ private fun AuthenticatedShell(
             "nav_inbox",
             badgeCount = state.dashboardSummary.pendingIncomingCount
         ),
-        TopNavItem(HisabRoute.StockAndReports, strings.navStockReport, Icons.Rounded.Inventory2, "nav_stock_reports"),
-        TopNavItem(HisabRoute.Settings, strings.navSettings, Icons.Rounded.Settings, "nav_settings")
+        TopNavItem(HisabRoute.History, strings.navHistory, Icons.Rounded.History, "nav_history"),
+        TopNavItem(HisabRoute.StockAndReports, strings.navStockReport, Icons.Rounded.Inventory2, "nav_stock_reports")
     )
 
     fun navigateTopLevel(route: HisabRoute) {
@@ -247,8 +252,8 @@ private fun AuthenticatedShell(
                             HisabRoute.Dashboard -> destination?.hasRoute<HisabRoute.Dashboard>() == true
                             HisabRoute.DenaPaona -> destination?.hasRoute<HisabRoute.DenaPaona>() == true
                             HisabRoute.ApprovalInbox -> destination?.hasRoute<HisabRoute.ApprovalInbox>() == true
+                            HisabRoute.History -> destination?.hasRoute<HisabRoute.History>() == true
                             HisabRoute.StockAndReports -> destination?.hasRoute<HisabRoute.StockAndReports>() == true
-                            HisabRoute.Settings -> destination?.hasRoute<HisabRoute.Settings>() == true
                             else -> false
                         }
                         NavigationRailItem(
@@ -280,8 +285,8 @@ private fun AuthenticatedShell(
                                     HisabRoute.Dashboard -> destination?.hasRoute<HisabRoute.Dashboard>() == true
                                     HisabRoute.DenaPaona -> destination?.hasRoute<HisabRoute.DenaPaona>() == true
                                     HisabRoute.ApprovalInbox -> destination?.hasRoute<HisabRoute.ApprovalInbox>() == true
+                                    HisabRoute.History -> destination?.hasRoute<HisabRoute.History>() == true
                                     HisabRoute.StockAndReports -> destination?.hasRoute<HisabRoute.StockAndReports>() == true
-                                    HisabRoute.Settings -> destination?.hasRoute<HisabRoute.Settings>() == true
                                     else -> false
                                 }
                                 NavigationBarItem(
@@ -320,6 +325,7 @@ private fun AuthenticatedShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
                 ) {
                     NavHost(
                         navController = navController,
@@ -351,19 +357,27 @@ private fun AuthenticatedShell(
                                     navController.navigate(HisabRoute.QrCode(initialTab = 0))
                                 },
                                 onOpenInbox = { navigateTopLevel(HisabRoute.ApprovalInbox) },
-                                onOpenDenaPaona = { navigateTopLevel(HisabRoute.DenaPaona) },
+                                onOpenDenaPaona = { preferredTab ->
+                                    if (preferredTab != null) {
+                                        denaPaonaRequestSeq += 1
+                                        denaPaonaTabEvent = preferredTab to denaPaonaRequestSeq
+                                    }
+                                    navigateTopLevel(HisabRoute.DenaPaona)
+                                },
                                 onOpenPartyLedger = { partyId ->
                                     navController.navigate(HisabRoute.PartyLedger(partyId))
                                 },
                                 onSyncNow = viewModel::syncNow,
                                 onRetrySync = viewModel::retryFailedSyncs,
-                                onResolveConflict = viewModel::resolveConflictAcceptRemote
+                                onResolveConflict = viewModel::resolveConflictAcceptRemote,
+                                onOpenSettings = { navController.navigate(HisabRoute.Settings) }
                             )
                         }
 
                         composable<HisabRoute.DenaPaona> {
                             DenaPaonaScreen(
                                 state = state,
+                                requestedTabEvent = denaPaonaTabEvent,
                                 onOpenPartyLedger = { partyId ->
                                     navController.navigate(HisabRoute.PartyLedger(partyId))
                                 },
@@ -384,6 +398,25 @@ private fun AuthenticatedShell(
                                         HisabRoute.SmsPreview(
                                             partyId = partyId,
                                             defaultTemplate = "CUSTOMER_NOTICE",
+                                            lastAmountPaisa = lastAmt
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        composable<HisabRoute.History> {
+                            HistoryScreen(
+                                state = state,
+                                onOpenSettings = { navController.navigate(HisabRoute.Settings) },
+                                onOpenPartyLedger = { partyId ->
+                                    navController.navigate(HisabRoute.PartyLedger(partyId))
+                                },
+                                onOpenSmsPreview = { partyId, tplType, lastAmt ->
+                                    navController.navigate(
+                                        HisabRoute.SmsPreview(
+                                            partyId = partyId,
+                                            defaultTemplate = tplType,
                                             lastAmountPaisa = lastAmt
                                         )
                                     )
@@ -426,7 +459,8 @@ private fun AuthenticatedShell(
                                     viewModel.deleteAccountAndData {
                                         performSignOut(credentialManager, scope)
                                     }
-                                }
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -490,7 +524,10 @@ private fun AuthenticatedShell(
                                 initialType = PartyType.safeParse(args.initialType),
                                 onBack = { navController.popBackStack() },
                                 onSaveParty = { id, name, phone, address, note, type ->
-                                    viewModel.saveParty(id, name, phone, address, note, type) {
+                                    viewModel.saveParty(id, name, phone, address, note, type) { savedParty ->
+                                        navController.previousBackStackEntry
+                                            ?.savedStateHandle
+                                            ?.set("created_party_id", savedParty.id)
                                         navController.popBackStack()
                                     }
                                 },
@@ -498,8 +535,18 @@ private fun AuthenticatedShell(
                                 onLinkShop = { shop ->
                                     viewModel.linkShop(shop) { linkedParty ->
                                         viewModel.clearShopSearch()
-                                        navController.navigate(HisabRoute.PartyLedger(linkedParty.id)) {
-                                            popUpTo<HisabRoute.PartyForm> { inclusive = true }
+                                        val cameFromTxForm = navController.previousBackStackEntry
+                                            ?.destination
+                                            ?.hasRoute<HisabRoute.TransactionForm>() == true
+                                        if (cameFromTxForm) {
+                                            navController.previousBackStackEntry
+                                                ?.savedStateHandle
+                                                ?.set("created_party_id", linkedParty.id)
+                                            navController.popBackStack()
+                                        } else {
+                                            navController.navigate(HisabRoute.PartyLedger(linkedParty.id)) {
+                                                popUpTo<HisabRoute.PartyForm> { inclusive = true }
+                                            }
                                         }
                                     }
                                 },
@@ -511,11 +558,18 @@ private fun AuthenticatedShell(
 
                         composable<HisabRoute.TransactionForm> { entry ->
                             val args = entry.toRoute<HisabRoute.TransactionForm>()
+                            val createdPartyId by entry.savedStateHandle
+                                .getStateFlow<String?>("created_party_id", null)
+                                .collectAsStateWithLifecycle()
                             TransactionFormScreen(
                                 state = state,
                                 initialPartyId = args.partyId,
                                 initialType = args.initialType,
                                 initialSharedMode = args.sharedMode,
+                                newlyCreatedPartyId = createdPartyId,
+                                onConsumeCreatedPartyId = {
+                                    entry.savedStateHandle["created_party_id"] = null
+                                },
                                 onBack = { navController.popBackStack() },
                                 onOpenLinkShop = {
                                     navController.navigate(HisabRoute.PartyForm(initialType = PartyType.LINKED_SHOP.name))
@@ -563,6 +617,18 @@ private fun AuthenticatedShell(
                                     party = party,
                                     defaultTemplateRaw = args.defaultTemplate,
                                     lastAmountPaisa = args.lastAmountPaisa,
+                                    onLogSmsSent = { partyId, partyName, phone, tplType, body, channel, amt, due ->
+                                        viewModel.recordSmsLog(
+                                            partyId = partyId,
+                                            partyName = partyName,
+                                            phoneNumber = phone,
+                                            templateType = tplType,
+                                            messageBody = body,
+                                            deliveryChannel = channel,
+                                            relatedAmountPaisa = amt,
+                                            balanceDuePaisa = due
+                                        )
+                                    },
                                     onBack = { navController.popBackStack() }
                                 )
                             } else {

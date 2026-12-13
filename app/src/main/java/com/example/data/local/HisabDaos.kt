@@ -125,6 +125,9 @@ interface ProductDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovement(movement: StockMovementEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMovements(movements: List<StockMovementEntity>)
+
     @Query("DELETE FROM stock_movements WHERE ownerUid = :uid")
     suspend fun deleteMovementsForUser(uid: String)
 }
@@ -168,5 +171,26 @@ interface SyncQueueDao {
     suspend fun resetFailedToQueued(uid: String, now: Long)
 
     @Query("DELETE FROM sync_queue WHERE ownerUid = :uid")
+    suspend fun deleteAllForUser(uid: String)
+}
+
+@Dao
+interface SmsLogDao {
+    @Query("SELECT * FROM sms_logs WHERE ownerUid = :uid ORDER BY sentAtEpochMs DESC")
+    fun observeSmsLogs(uid: String): Flow<List<SmsLogEntity>>
+
+    @Query("SELECT * FROM sms_logs WHERE ownerUid = :uid ORDER BY sentAtEpochMs DESC")
+    suspend fun getSmsLogs(uid: String): List<SmsLogEntity>
+
+    @Query("SELECT * FROM sms_logs WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SmsLogEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(log: SmsLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(logs: List<SmsLogEntity>)
+
+    @Query("DELETE FROM sms_logs WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)
 }

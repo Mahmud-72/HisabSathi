@@ -183,10 +183,18 @@ object BalanceCalculator {
         }
 
         val bizTxs = ledgerTxs.filter { it.businessId == activeBusinessId }
-        val todaySales = bizTxs.filter {
+        val todayLedgerSales = bizTxs.filter {
             it.txDateEpochMs >= startOfTodayMs &&
                 (LedgerTxType.safeParse(it.txType) == LedgerTxType.CASH_SALE ||
                     LedgerTxType.safeParse(it.txType) == LedgerTxType.CREDIT_SALE)
+        }.sumOf { it.amountPaisa }
+
+        val todayApprovedSharedSales = sharedTxs.filter {
+            it.merchantUid == currentUid &&
+                it.merchantBusinessId == activeBusinessId &&
+                it.txDateEpochMs >= startOfTodayMs &&
+                isConfirmedShared(it.status) &&
+                SharedTxDirection.safeParse(it.entryDirection) == SharedTxDirection.CREDIT_PURCHASE
         }.sumOf { it.amountPaisa }
 
         val monthApprovedSharedSales = sharedTxs.filter {
@@ -210,6 +218,7 @@ object BalanceCalculator {
                     LedgerTxType.safeParse(it.txType) == LedgerTxType.OTHER_EXPENSE)
         }.sumOf { it.amountPaisa }
 
+        val todayTotalSales = todayLedgerSales + todayApprovedSharedSales
         val monthTotalSales = monthLedgerSales + monthApprovedSharedSales
         val stockValue = products.filter { it.businessId == activeBusinessId }
             .sumOf { it.buyPricePaisa * it.stockQty }
@@ -220,7 +229,7 @@ object BalanceCalculator {
             netBalancePaisa = totalReceivable - totalPayable,
             pendingIncomingCount = pendingIncoming,
             pendingOutgoingCount = pendingOutgoing,
-            todaySalesPaisa = todaySales,
+            todaySalesPaisa = todayTotalSales,
             monthSalesPaisa = monthTotalSales,
             monthExpensePaisa = monthExpenses,
             monthProfitPaisa = monthTotalSales - monthExpenses,

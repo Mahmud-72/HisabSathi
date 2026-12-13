@@ -2,17 +2,27 @@ package com.example
 
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.MoneyFormatter
+import com.example.data.local.AuditLogEntity
 import com.example.data.local.LedgerTransactionEntity
 import com.example.data.local.LedgerTxType
+import com.example.data.local.MovementType
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
 import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxDirection
 import com.example.data.local.SharedTxStatus
+import com.example.data.local.SmsLogEntity
+import com.example.data.local.StockMovementEntity
 import com.example.domain.BalanceCalculator
+import com.example.domain.HistoryAggregator
+import com.example.domain.HistoryCategory
+import com.example.domain.HistoryDateRange
+import com.example.util.SmsIntentHelper
+import com.example.util.SmsTemplateType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
@@ -181,5 +191,249 @@ class ExampleUnitTest {
         assertEquals(30000L, summary.monthExpensePaisa)    // 30000 purchase
         assertEquals(40000L, summary.monthProfitPaisa)     // 70000 - 30000
         assertEquals(60000L, summary.stockInventoryValuePaisa) // 6000 * 10
+    }
+
+    @Test
+    fun balanceCalculator_todaySalesIncludesConfirmedSharedAndRespectsBusinessScope() {
+        val uid = "uid_m"
+        val biz1 = "biz_1"
+        val biz2 = "biz_2"
+        val now = 1_700_000_000_000L
+
+        val biz1Cust = PartyEntity("c1", uid, biz1, "Cust 1", partyType = PartyType.CUSTOMER.name, counterpartyUid = "cust_1", createdAtMs = now, updatedAtMs = now)
+        val biz2Cust = PartyEntity("c2", uid, biz2, "Cust 2", partyType = PartyType.CUSTOMER.name, counterpartyUid = "cust_2", createdAtMs = now, updatedAtMs = now)
+        val biz1Sup = PartyEntity("s1", uid, biz1, "Sup 1", partyType = PartyType.SUPPLIER.name, createdAtMs = now, updatedAtMs = now)
+
+        val ledger = listOf(
+            LedgerTransactionEntity("t1", uid, biz1, null, LedgerTxType.CASH_SALE.name, 10000L, 10000L, 0L, now, createdAtMs = now, updatedAtMs = now),
+            LedgerTransactionEntity("t2", uid, biz2, "c2", LedgerTxType.CREDIT_SALE.name, 90000L, 0L, 90000L, now, createdAtMs = now, updatedAtMs = now),
+            LedgerTransactionEntity("t3", uid, biz1, "s1", LedgerTxType.PURCHASE.name, 40000L, 10000L, 30000L, now, createdAtMs = now, updatedAtMs = now)
+        )
+
+        val shared = listOf(
+            SharedTransactionEntity(
+                txUuid = "s_approved",
+                merchantUid = uid,
+                merchantBusinessId = biz1,
+                merchantName = "Shop 1",
+                customerUid = "cust_1",
+                customerName = "Cust 1",
+                createdByUid = "cust_1",
+                entryDirection = SharedTxDirection.CREDIT_PURCHASE.name,
+                amountPaisa = 25000L,
+                paidPaisa = 5000L,
+                txDateEpochMs = now,
+                status = SharedTxStatus.APPROVED.name,
+                createdAtMs = now,
+                updatedAtMs = now
+            ),
+            SharedTransactionEntity(
+                txUuid = "s_pending",
+                merchantUid = uid,
+                merchantBusinessId = biz1,
+                merchantName = "Shop 1",
+                customerUid = "cust_1",
+                customerName = "Cust 1",
+                createdByUid = "cust_1",
+                entryDirection = SharedTxDirection.CREDIT_PURCHASE.name,
+                amountPaisa = 80000L,
+                paidPaisa = 0L,
+                txDateEpochMs = now,
+                status = SharedTxStatus.PENDING_APPROVAL.name,
+                createdAtMs = now,
+                updatedAtMs = now
+            ),
+            SharedTransactionEntity(
+                txUuid = "s_biz2",
+                merchantUid = uid,
+                merchantBusinessId = biz2,
+                merchantName = "Shop 2",
+                customerUid = "cust_2",
+                customerName = "Cust 2",
+                createdByUid = "cust_2",
+                entryDirection = SharedTxDirection.CREDIT_PURCHASE.name,
+                amountPaisa = 60000L,
+                paidPaisa = 0L,
+                txDateEpochMs = now,
+                status = SharedTxStatus.APPROVED.name,
+                createdAtMs = now,
+                updatedAtMs = now
+            )
+        )
+
+        val summary = BalanceCalculator.calculateDashboardSummary(
+            currentUid = uid,
+            activeBusinessId = biz1,
+            parties = listOf(biz1Cust, biz2Cust, biz1Sup),
+            ledgerTxs = ledger,
+            sharedTxs = shared,
+            products = emptyList(),
+            startOfTodayMs = now - 1000L,
+            startOfMonthMs = now - 1000L
+        )
+
+        assertEquals(20000L, summary.totalReceivablePaisa) // 25000 - 5000 on biz1 only
+        assertEquals(30000L, summary.totalPayablePaisa)    // 40000 - 10000 on biz1 only
+        assertEquals(35000L, summary.todaySalesPaisa)      // 10000 cash + 25000 approved shared on biz1
+        assertEquals(35000L, summary.monthSalesPaisa)
+    }
+
+    @Test
+    fun historyAggregator_groupsByDateAndFiltersByCategoryDateAndSearch() {
+        val uid = "uid_1"
+        val bizId = "biz_1"
+        val todayNoon = HistoryAggregator.dayStartEpochMs(1_700_050_000_000L) + 12L * 3_600_000L
+        val twoDaysAgo = todayNoon - 2L * 24L * 3_600_000L
+
+        val party = PartyEntity("p1", uid, bizId, "করিম স্টোর", phone = "01711223344", partyType = PartyType.CUSTOMER.name, createdAtMs = twoDaysAgo, updatedAtMs = todayNoon)
+        val prod = ProductEntity("pr1", uid, bizId, "চিনি", unit = "কেজি", buyPricePaisa = 11000L, sellPricePaisa = 13000L, stockQty = 50L, createdAtMs = twoDaysAgo, updatedAtMs = todayNoon)
+
+        val ledgerTxs = listOf(
+            LedgerTransactionEntity("tx1", uid, bizId, "p1", LedgerTxType.CREDIT_SALE.name, 50000L, 10000L, 40000L, todayNoon, note = "২ বস্তা", createdAtMs = todayNoon, updatedAtMs = todayNoon),
+            LedgerTransactionEntity("tx2", uid, bizId, null, LedgerTxType.OTHER_EXPENSE.name, 15000L, 15000L, 0L, twoDaysAgo, note = "বিদ্যুৎ বিল", createdAtMs = twoDaysAgo, updatedAtMs = twoDaysAgo)
+        )
+        val smsLogs = listOf(
+            SmsLogEntity(
+                id = "sms1",
+                ownerUid = uid,
+                businessId = bizId,
+                partyId = "p1",
+                partyName = "করিম স্টোর",
+                phoneNumber = "01711223344",
+                templateType = "DUE_REMINDER",
+                messageBody = "হুবহু তাগাদা টেক্সট ৳ ৪০০",
+                sentAtEpochMs = todayNoon + 60_000L,
+                createdAtMs = todayNoon + 60_000L
+            )
+        )
+        val stockMoves = listOf(
+            StockMovementEntity("mv1", uid, bizId, "pr1", MovementType.IN.name, 20L, "ক্রয়", twoDaysAgo)
+        )
+        val audits = listOf(
+            AuditLogEntity("aud1", uid, "tx1", "LEDGER_TX", "EDIT", "400", "500", uid, todayNoon - 60_000L)
+        )
+
+        val full = HistoryAggregator.buildTimeline(
+            currentUserId = uid,
+            activeBusinessId = bizId,
+            parties = listOf(party),
+            ledgerTransactions = ledgerTxs,
+            sharedTransactions = emptyList(),
+            smsLogs = smsLogs,
+            stockMovements = stockMoves,
+            products = listOf(prod),
+            auditLogs = audits,
+            category = HistoryCategory.ALL,
+            dateRange = HistoryDateRange.ALL,
+            nowMs = todayNoon
+        )
+        assertEquals(2, full.dayGroups.size)
+        assertEquals(5, full.summary.totalEvents)
+        assertEquals(2, full.summary.txCount)
+        assertEquals(1, full.summary.smsCount)
+        assertEquals(1, full.summary.stockCount)
+        assertEquals(1, full.summary.auditCount)
+        assertEquals(50000L, full.summary.totalInflowPaisa)
+        assertEquals(15000L, full.summary.totalOutflowPaisa)
+
+        val smsOnly = HistoryAggregator.buildTimeline(
+            currentUserId = uid,
+            activeBusinessId = bizId,
+            parties = listOf(party),
+            ledgerTransactions = ledgerTxs,
+            sharedTransactions = emptyList(),
+            smsLogs = smsLogs,
+            stockMovements = stockMoves,
+            products = listOf(prod),
+            auditLogs = audits,
+            category = HistoryCategory.SMS,
+            dateRange = HistoryDateRange.TODAY,
+            searchQuery = "হুবহু",
+            nowMs = todayNoon
+        )
+        assertEquals(1, smsOnly.summary.totalEvents)
+        assertEquals("sms_sms1", smsOnly.dayGroups.first().items.first().id)
+
+        val specificDay = HistoryAggregator.buildTimeline(
+            currentUserId = uid,
+            activeBusinessId = bizId,
+            parties = listOf(party),
+            ledgerTransactions = ledgerTxs,
+            sharedTransactions = emptyList(),
+            smsLogs = smsLogs,
+            stockMovements = stockMoves,
+            products = listOf(prod),
+            auditLogs = audits,
+            category = HistoryCategory.ALL,
+            dateRange = HistoryDateRange.SPECIFIC_DATE,
+            specificDateMs = twoDaysAgo,
+            nowMs = todayNoon
+        )
+        assertEquals(2, specificDay.summary.totalEvents)
+    }
+
+    @Test
+    fun smsIntentHelper_buildsProfessionalBengaliAndEnglishTemplates() {
+        val ts = 1_700_000_000_000L
+        val bnMsg = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.DUE_REMINDER,
+            lang = AppLanguage.BN,
+            businessName = "রহিম ট্রেডার্স",
+            partyName = "সালমান",
+            amountPaisa = 50000L,
+            currentDuePaisa = 125000L,
+            dateMs = ts
+        )
+        assertTrue(bnMsg.contains("[রহিম ট্রেডার্স]"))
+        assertTrue(bnMsg.contains("সালমান"))
+        assertTrue(bnMsg.contains("৳ ১,২৫০"))
+
+        val enReceipt = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.PAYMENT_RECEIPT,
+            lang = AppLanguage.EN,
+            businessName = "Rahim Traders",
+            partyName = "Salman",
+            amountPaisa = 50000L,
+            currentDuePaisa = 75000L,
+            dateMs = ts
+        )
+        assertTrue(enReceipt.contains("[Rahim Traders — Payment Receipt]"))
+        assertTrue(enReceipt.contains("৳ 500"))
+        assertTrue(enReceipt.contains("৳ 750"))
+    }
+
+    @Test
+    fun backupBundle_preservesVerbatimSmsLogsAndLoadsV1WithoutSmsLogs() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val v1Json = """
+            {"version":1,"exportedAtMs":1700000000000,"ownerUid":"u1","businesses":[],"parties":[],"transactions":[],"products":[]}
+        """.trimIndent()
+        val parsedV1 = json.decodeFromString<com.example.data.repository.HisabBackupBundle>(v1Json)
+        assertTrue(parsedV1.smsLogs.isEmpty())
+
+        val v2Bundle = com.example.data.repository.HisabBackupBundle(
+            version = 2,
+            exportedAtMs = 1700000000000L,
+            ownerUid = "u1",
+            smsLogs = listOf(
+                com.example.data.repository.BackupSmsLog(
+                    id = "sms_1",
+                    businessId = "b1",
+                    partyId = "p1",
+                    partyName = "করিম",
+                    phoneNumber = "01711223344",
+                    templateType = "DUE_REMINDER",
+                    messageBody = "লাইন ১\nলাইন ২ ৳ ৫০০",
+                    deliveryChannel = "SMS_APP",
+                    relatedAmountPaisa = 50000L,
+                    balanceDuePaisa = 50000L,
+                    sentAtEpochMs = 1700000000000L
+                )
+            )
+        )
+        val encoded = json.encodeToString(com.example.data.repository.HisabBackupBundle.serializer(), v2Bundle)
+        val decoded = json.decodeFromString<com.example.data.repository.HisabBackupBundle>(encoded)
+        assertEquals(1, decoded.smsLogs.size)
+        assertEquals("লাইন ১\nলাইন ২ ৳ ৫০০", decoded.smsLogs.first().messageBody)
     }
 }

@@ -84,7 +84,8 @@ enum class SyncEntityType {
     PRODUCT,
     STOCK_MOVEMENT,
     AUDIT_LOG,
-    SHOP_DIRECTORY
+    SHOP_DIRECTORY,
+    SMS_LOG
 }
 
 enum class SyncOperation {
@@ -261,4 +262,25 @@ data class SyncQueueEntity(
     val lastError: String? = null,
     val createdAtMs: Long,
     val updatedAtMs: Long
+)
+
+@Entity(
+    tableName = "sms_logs",
+    indices = [Index("ownerUid"), Index("businessId"), Index("partyId"), Index("sentAtEpochMs")]
+)
+data class SmsLogEntity(
+    @PrimaryKey val id: String,
+    val ownerUid: String,
+    val businessId: String,
+    val partyId: String? = null,
+    val partyName: String,
+    val phoneNumber: String,
+    val templateType: String,
+    val messageBody: String,
+    val deliveryChannel: String = "SMS_APP",
+    val relatedAmountPaisa: Long = 0L,
+    val balanceDuePaisa: Long = 0L,
+    val sentAtEpochMs: Long,
+    val syncStatus: String = SyncStatus.PENDING_CREATE.name,
+    val createdAtMs: Long
 )

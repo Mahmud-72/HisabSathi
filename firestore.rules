@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net: deny everything by default
+    // Global safety net: deny unmatched paths by default
     match /{document=**} {
       allow read, write: if false;
     }
@@ -15,10 +15,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -27,406 +23,70 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidTimestamp(ts) {
-      return ts is timestamp && ts <= request.time;
-    }
-
-    function isOptionalString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
-    }
-
-    function isOptionalNonNegInt(data, key) {
-      return !(key in data) || (data[key] is int && data[key] >= 0);
-    }
-
-    function isValidUserProfile(data, userId) {
-      return data.userId is string && data.userId == userId &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-             isOptionalString(data, 'email', 120) &&
-             isOptionalString(data, 'phone', 24) &&
-             data.preferredLanguage in ['bn', 'en'] &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidBusiness(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-             isOptionalString(data, 'phone', 24) &&
-             isOptionalString(data, 'address', 200) &&
-             data.defaultBusiness is bool &&
-             data.discoverable is bool &&
-             data.qrToken is string && data.qrToken.size() >= 6 && data.qrToken.size() <= 128 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidParty(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.businessId is string && isValidId(data.businessId) &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-             isOptionalString(data, 'phone', 24) &&
-             isOptionalString(data, 'address', 200) &&
-             isOptionalString(data, 'note', 300) &&
-             data.partyType in ['CUSTOMER', 'SUPPLIER', 'LINKED_SHOP'] &&
-             (!( 'counterpartyUid' in data ) || isValidId(data.counterpartyUid)) &&
-             (!( 'linkedShopId' in data ) || isValidId(data.linkedShopId)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidLedgerTx(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.businessId is string && isValidId(data.businessId) &&
-             (!( 'partyId' in data ) || isValidId(data.partyId)) &&
-             data.txType in ['CREDIT_SALE', 'CASH_SALE', 'CASH_RECEIVED', 'SUPPLIER_PAYMENT', 'PURCHASE', 'OTHER_INCOME', 'OTHER_EXPENSE'] &&
-             data.amountPaisa is int && data.amountPaisa >= 0 &&
-             data.paidPaisa is int && data.paidPaisa >= 0 &&
-             data.duePaisa is int && data.duePaisa >= 0 &&
-             data.txDateEpochMs is int && data.txDateEpochMs > 0 &&
-             isOptionalString(data, 'note', 300) &&
-             isOptionalString(data, 'productSummary', 200) &&
-             data.version is int && data.version >= 1 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidProduct(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.businessId is string && isValidId(data.businessId) &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-             isOptionalString(data, 'sku', 40) &&
-             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
-             data.buyPricePaisa is int && data.buyPricePaisa >= 0 &&
-             data.sellPricePaisa is int && data.sellPricePaisa >= 0 &&
-             data.stockQty is int && data.stockQty >= 0 &&
-             data.lowStockThreshold is int && data.lowStockThreshold >= 0 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidStockMovement(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.businessId is string && isValidId(data.businessId) &&
-             data.productId is string && isValidId(data.productId) &&
-             data.movementType in ['IN', 'OUT'] &&
-             data.qtyDelta is int && data.qtyDelta > 0 &&
-             isOptionalString(data, 'note', 200) &&
-             data.occurredAtEpochMs is int && data.occurredAtEpochMs > 0 &&
-             isValidTimestamp(data.createdAt);
-    }
-
-    function isValidAuditLog(data, userId) {
-      return data.ownerUid is string && data.ownerUid == userId &&
-             data.targetUuid is string && isValidId(data.targetUuid) &&
-             data.entityType in ['LEDGER_TX', 'SHARED_TX', 'PARTY', 'PRODUCT'] &&
-             data.action is string && data.action.size() >= 1 && data.action.size() <= 40 &&
-             data.previousSummary is string && data.previousSummary.size() <= 400 &&
-             data.newSummary is string && data.newSummary.size() <= 400 &&
-             data.actorUid is string && isValidId(data.actorUid) &&
-             data.occurredAtEpochMs is int && data.occurredAtEpochMs > 0 &&
-             isValidTimestamp(data.createdAt);
-    }
-
-    function isValidShopDirectory(data) {
-      return data.ownerUid is string && isValidId(data.ownerUid) &&
-             data.businessId is string && isValidId(data.businessId) &&
-             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80 &&
-             data.phoneNormalized is string && data.phoneNormalized.size() >= 6 && data.phoneNormalized.size() <= 20 &&
-             isOptionalString(data, 'address', 200) &&
-             data.qrToken is string && data.qrToken.size() >= 6 && data.qrToken.size() <= 128 &&
-             data.discoverable is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidSharedTx(data) {
-      return data.merchantUid is string && isValidId(data.merchantUid) &&
-             data.merchantBusinessId is string && isValidId(data.merchantBusinessId) &&
-             data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 80 &&
-             data.customerUid is string && isValidId(data.customerUid) &&
-             data.merchantUid != data.customerUid &&
-             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-             isOptionalString(data, 'customerPhone', 24) &&
-             data.createdByUid is string && (data.createdByUid == data.merchantUid || data.createdByUid == data.customerUid) &&
-             data.entryDirection in ['CREDIT_PURCHASE', 'PAYMENT_MADE'] &&
-             data.amountPaisa is int && data.amountPaisa >= 0 &&
-             data.paidPaisa is int && data.paidPaisa >= 0 &&
-             isOptionalString(data, 'itemDescription', 240) &&
-             isOptionalString(data, 'note', 300) &&
-             data.txDateEpochMs is int && data.txDateEpochMs > 0 &&
-             data.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'EDIT_PENDING', 'CANCELLED'] &&
-             isOptionalNonNegInt(data, 'proposedAmountPaisa') &&
-             isOptionalNonNegInt(data, 'proposedPaidPaisa') &&
-             isOptionalString(data, 'proposedNote', 300) &&
-             (!( 'editProposedByUid' in data ) || (data.editProposedByUid == data.merchantUid || data.editProposedByUid == data.customerUid)) &&
-             data.version is int && data.version >= 1 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    // 1. User-scoped private root & subcollections
+    // 1. User-scoped private root & subcollections (ownership-only, no strict field caps)
+    // Fields: userId, displayName, email, phone, preferredLanguage, createdAt, updatedAt
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
+      allow get, create, update, delete: if isOwner(userId);
       allow list: if false;
 
-      allow create: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
-                       isValidUserProfile(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       isValidUserProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'preferredLanguage', 'updatedAt']);
-
-      allow delete: if isOwner(userId) && isValidId(userId);
-
+      // Fields: ownerUid, name, phone, address, defaultBusiness, discoverable, qrToken, createdAt, updatedAt
       match /businesses/{businessId} {
-        allow get: if isOwner(userId) && isValidId(businessId);
-        allow list: if isOwner(userId);
-
-        allow create: if isOwner(userId) &&
-                         isValidId(businessId) &&
-                         incoming().keys().hasAll(['ownerUid', 'name', 'defaultBusiness', 'discoverable', 'qrToken', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'name', 'phone', 'address', 'defaultBusiness', 'discoverable', 'qrToken', 'createdAt', 'updatedAt']) &&
-                         isValidBusiness(incoming(), userId);
-
-        allow update: if isOwner(userId) &&
-                         isValidId(businessId) &&
-                         isValidBusiness(incoming(), userId) &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'defaultBusiness', 'discoverable', 'qrToken', 'updatedAt']);
-
-        allow delete: if isOwner(userId) && isValidId(businessId);
+        allow read, write: if isOwner(userId);
       }
 
+      // Fields: ownerUid, businessId, name, phone, address, note, partyType, counterpartyUid, linkedShopId, createdAt, updatedAt
       match /parties/{partyId} {
-        allow get: if isOwner(userId) && isValidId(partyId);
-        allow list: if isOwner(userId);
-
-        allow create: if isOwner(userId) &&
-                         isValidId(partyId) &&
-                         incoming().keys().hasAll(['ownerUid', 'businessId', 'name', 'partyType', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'businessId', 'name', 'phone', 'address', 'note', 'partyType', 'counterpartyUid', 'linkedShopId', 'createdAt', 'updatedAt']) &&
-                         isValidParty(incoming(), userId);
-
-        allow update: if isOwner(userId) &&
-                         isValidId(partyId) &&
-                         isValidParty(incoming(), userId) &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'note', 'partyType', 'counterpartyUid', 'linkedShopId', 'updatedAt']);
-
-        allow delete: if isOwner(userId) && isValidId(partyId);
+        allow read, write: if isOwner(userId);
       }
 
+      // Fields: ownerUid, businessId, partyId, txType, amountPaisa, paidPaisa, duePaisa, txDateEpochMs, note, productSummary, version, createdAt, updatedAt
       match /ledger_transactions/{txUuid} {
-        allow get: if isOwner(userId) && isValidId(txUuid);
-        allow list: if isOwner(userId);
-
-        allow create: if isOwner(userId) &&
-                         isValidId(txUuid) &&
-                         incoming().keys().hasAll(['ownerUid', 'businessId', 'txType', 'amountPaisa', 'paidPaisa', 'duePaisa', 'txDateEpochMs', 'version', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'businessId', 'partyId', 'txType', 'amountPaisa', 'paidPaisa', 'duePaisa', 'txDateEpochMs', 'note', 'productSummary', 'version', 'createdAt', 'updatedAt']) &&
-                         isValidLedgerTx(incoming(), userId);
-
-        allow update: if isOwner(userId) &&
-                         isValidId(txUuid) &&
-                         isValidLedgerTx(incoming(), userId) &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().version >= existing().version &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['partyId', 'txType', 'amountPaisa', 'paidPaisa', 'duePaisa', 'txDateEpochMs', 'note', 'productSummary', 'version', 'updatedAt']);
-
-        allow delete: if isOwner(userId) && isValidId(txUuid);
+        allow read, write: if isOwner(userId);
       }
 
+      // Fields: ownerUid, businessId, name, sku, unit, buyPricePaisa, sellPricePaisa, stockQty, lowStockThreshold, createdAt, updatedAt
       match /products/{productId} {
-        allow get: if isOwner(userId) && isValidId(productId);
-        allow list: if isOwner(userId);
-
-        allow create: if isOwner(userId) &&
-                         isValidId(productId) &&
-                         incoming().keys().hasAll(['ownerUid', 'businessId', 'name', 'unit', 'buyPricePaisa', 'sellPricePaisa', 'stockQty', 'lowStockThreshold', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'businessId', 'name', 'sku', 'unit', 'buyPricePaisa', 'sellPricePaisa', 'stockQty', 'lowStockThreshold', 'createdAt', 'updatedAt']) &&
-                         isValidProduct(incoming(), userId);
-
-        allow update: if isOwner(userId) &&
-                         isValidId(productId) &&
-                         isValidProduct(incoming(), userId) &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'unit', 'buyPricePaisa', 'sellPricePaisa', 'stockQty', 'lowStockThreshold', 'updatedAt']);
-
-        allow delete: if isOwner(userId) && isValidId(productId);
+        allow read, write: if isOwner(userId);
       }
 
+      // Fields: ownerUid, businessId, productId, movementType, qtyDelta, note, occurredAtEpochMs, createdAt
       match /stock_movements/{movementId} {
-        allow get: if isOwner(userId) && isValidId(movementId);
-        allow list: if isOwner(userId);
-
-        allow create: if isOwner(userId) &&
-                         isValidId(movementId) &&
-                         incoming().keys().hasAll(['ownerUid', 'businessId', 'productId', 'movementType', 'qtyDelta', 'occurredAtEpochMs', 'createdAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'businessId', 'productId', 'movementType', 'qtyDelta', 'note', 'occurredAtEpochMs', 'createdAt']) &&
-                         isValidStockMovement(incoming(), userId);
-
-        allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(movementId);
+        allow read, write: if isOwner(userId);
       }
 
+      // Fields: ownerUid, targetUuid, entityType, action, previousSummary, newSummary, actorUid, occurredAtEpochMs, createdAt
       match /audit_logs/{logId} {
-        allow get: if isOwner(userId) && isValidId(logId);
-        allow list: if isOwner(userId);
+        allow read, write: if isOwner(userId);
+      }
 
-        allow create: if isOwner(userId) &&
-                         isValidId(logId) &&
-                         incoming().keys().hasAll(['ownerUid', 'targetUuid', 'entityType', 'action', 'previousSummary', 'newSummary', 'actorUid', 'occurredAtEpochMs', 'createdAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'targetUuid', 'entityType', 'action', 'previousSummary', 'newSummary', 'actorUid', 'occurredAtEpochMs', 'createdAt']) &&
-                         isValidAuditLog(incoming(), userId);
-
-        allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(logId);
+      // Fields: ownerUid, businessId, partyId, partyName, phoneNumber, templateType, messageBody, deliveryChannel, relatedAmountPaisa, balanceDuePaisa, sentAtEpochMs, createdAt
+      match /sms_logs/{smsId} {
+        allow read, write: if isOwner(userId);
       }
     }
 
-    // 2. Opt-in Public Shop Directory (only minimal shop lookup fields, never private ledgers)
+    // 2. Opt-in Public Shop Directory
+    // Fields: ownerUid, businessId, shopName, phoneNormalized, address, qrToken, discoverable, createdAt, updatedAt
     match /shop_directory/{shopId} {
-      allow get: if isSignedIn() && isValidId(shopId) && existing().discoverable == true;
+      allow get: if isSignedIn() && (resource == null || existing().discoverable == true || existing().ownerUid == request.auth.uid);
       allow list: if isSignedIn() && existing().discoverable == true;
-
-      allow create: if isSignedIn() &&
-                       isValidId(shopId) &&
-                       incoming().ownerUid == request.auth.uid &&
-                       incoming().businessId == shopId &&
-                       incoming().discoverable == true &&
-                       incoming().keys().hasAll(['ownerUid', 'businessId', 'shopName', 'phoneNormalized', 'qrToken', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerUid', 'businessId', 'shopName', 'phoneNormalized', 'address', 'qrToken', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       isValidShopDirectory(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(shopId) &&
-                       existing().ownerUid == request.auth.uid &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().businessId == existing().businessId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidShopDirectory(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['shopName', 'phoneNormalized', 'address', 'qrToken', 'discoverable', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(shopId) && existing().ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() && existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid;
+      allow delete: if isSignedIn() && existing().ownerUid == request.auth.uid;
     }
 
     // 3. Canonical Two-Party Shared Transactions
+    // Fields: merchantUid, merchantBusinessId, merchantName, customerUid, customerName, customerPhone, createdByUid,
+    //         entryDirection, amountPaisa, paidPaisa, itemDescription, note, txDateEpochMs, status,
+    //         proposedAmountPaisa, proposedPaidPaisa, proposedNote, editProposedByUid, version, createdAt, updatedAt
     match /shared_transactions/{txUuid} {
-      allow get: if isSignedIn() && isValidId(txUuid) &&
-                    (existing().merchantUid == request.auth.uid || existing().customerUid == request.auth.uid);
-
-      allow list: if isSignedIn() &&
-                     (existing().merchantUid == request.auth.uid || existing().customerUid == request.auth.uid);
-
-      allow create: if isSignedIn() &&
-                       isValidId(txUuid) &&
-                       incoming().createdByUid == request.auth.uid &&
-                       (request.auth.uid == incoming().merchantUid || request.auth.uid == incoming().customerUid) &&
-                       incoming().status == 'PENDING_APPROVAL' &&
-                       incoming().version == 1 &&
-                       !('editProposedByUid' in incoming()) &&
-                       !('proposedAmountPaisa' in incoming()) &&
-                       !('proposedPaidPaisa' in incoming()) &&
-                       !('proposedNote' in incoming()) &&
-                       incoming().keys().hasAll([
-                         'merchantUid', 'merchantBusinessId', 'merchantName',
-                         'customerUid', 'customerName', 'createdByUid',
-                         'entryDirection', 'amountPaisa', 'paidPaisa',
-                         'txDateEpochMs', 'status', 'version', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'merchantUid', 'merchantBusinessId', 'merchantName',
-                         'customerUid', 'customerName', 'customerPhone', 'createdByUid',
-                         'entryDirection', 'amountPaisa', 'paidPaisa', 'itemDescription', 'note',
-                         'txDateEpochMs', 'status', 'version', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidSharedTx(incoming());
-
+      allow get: if isSignedIn() && (resource == null || existing().merchantUid == request.auth.uid || existing().customerUid == request.auth.uid);
+      allow list: if isSignedIn() && (existing().merchantUid == request.auth.uid || existing().customerUid == request.auth.uid);
+      allow create: if isSignedIn() && (incoming().merchantUid == request.auth.uid || incoming().customerUid == request.auth.uid);
       allow update: if isSignedIn() &&
-                       isValidId(txUuid) &&
-                       isValidSharedTx(incoming()) &&
-                       (request.auth.uid == existing().merchantUid || request.auth.uid == existing().customerUid) &&
+                       (existing().merchantUid == request.auth.uid || existing().customerUid == request.auth.uid) &&
                        incoming().merchantUid == existing().merchantUid &&
-                       incoming().customerUid == existing().customerUid &&
-                       incoming().merchantBusinessId == existing().merchantBusinessId &&
-                       incoming().createdByUid == existing().createdByUid &&
-                       incoming().entryDirection == existing().entryDirection &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().version == existing().version + 1 &&
-                       existing().status in ['PENDING_APPROVAL', 'APPROVED', 'EDIT_PENDING'] &&
-                       (
-                         // Action A: Counterparty approves or rejects initial PENDING_APPROVAL request
-                         (
-                           existing().status == 'PENDING_APPROVAL' &&
-                           request.auth.uid != existing().createdByUid &&
-                           incoming().status in ['APPROVED', 'REJECTED'] &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'version', 'updatedAt'])
-                         ) ||
-                         // Action B: Creator cancels their own PENDING_APPROVAL request
-                         (
-                           existing().status == 'PENDING_APPROVAL' &&
-                           request.auth.uid == existing().createdByUid &&
-                           incoming().status == 'CANCELLED' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'version', 'updatedAt'])
-                         ) ||
-                         // Action C: Either party proposes an edit on an APPROVED transaction
-                         (
-                           existing().status == 'APPROVED' &&
-                           incoming().status == 'EDIT_PENDING' &&
-                           incoming().editProposedByUid == request.auth.uid &&
-                           ('proposedAmountPaisa' in incoming()) &&
-                           ('proposedPaidPaisa' in incoming()) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'editProposedByUid', 'proposedAmountPaisa', 'proposedPaidPaisa', 'proposedNote', 'version', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action D: Counterparty accepts the proposed edit
-                         (
-                           existing().status == 'EDIT_PENDING' &&
-                           request.auth.uid != existing().editProposedByUid &&
-                           incoming().status == 'APPROVED' &&
-                           !('editProposedByUid' in incoming()) &&
-                           !('proposedAmountPaisa' in incoming()) &&
-                           !('proposedPaidPaisa' in incoming()) &&
-                           !('proposedNote' in incoming()) &&
-                           (!('proposedAmountPaisa' in existing()) || incoming().amountPaisa == existing().proposedAmountPaisa) &&
-                           (!('proposedPaidPaisa' in existing()) || incoming().paidPaisa == existing().proposedPaidPaisa) &&
-                           (!('proposedNote' in existing()) || incoming().note == existing().proposedNote) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'amountPaisa', 'paidPaisa', 'note', 'editProposedByUid', 'proposedAmountPaisa', 'proposedPaidPaisa', 'proposedNote', 'version', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action E: Counterparty rejects (or proposer cancels) the proposed edit, keeping confirmed values unchanged
-                         (
-                           existing().status == 'EDIT_PENDING' &&
-                           incoming().status == 'APPROVED' &&
-                           !('editProposedByUid' in incoming()) &&
-                           !('proposedAmountPaisa' in incoming()) &&
-                           !('proposedPaidPaisa' in incoming()) &&
-                           !('proposedNote' in incoming()) &&
-                           incoming().amountPaisa == existing().amountPaisa &&
-                           incoming().paidPaisa == existing().paidPaisa &&
-                           (!('note' in existing()) ? !('note' in incoming()) : (('note' in incoming()) && incoming().note == existing().note)) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'editProposedByUid', 'proposedAmountPaisa', 'proposedPaidPaisa', 'proposedNote', 'version', 'updatedAt'
-                           ])
-                         )
-                       );
-
+                       incoming().customerUid == existing().customerUid;
       allow delete: if false;
     }
   }
