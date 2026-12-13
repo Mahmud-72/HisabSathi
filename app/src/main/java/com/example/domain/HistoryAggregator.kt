@@ -169,7 +169,8 @@ object HistoryAggregator {
         specificDateMs: Long? = null,
         searchQuery: String = "",
         lang: AppLanguage = AppLanguage.BN,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        knownBusinessIds: Set<String> = emptySet()
     ): HistoryTimelineResult {
         val partyById = parties.associateBy { it.id }
         val productById = products.associateBy { it.uuid }
@@ -281,9 +282,14 @@ object HistoryAggregator {
                 )
             }
 
-        // 3. Sent SMS Logs (Verbatim text)
+        // 3. Sent SMS Logs (Verbatim text) — preserve single-shop / cross-device continuity
         smsLogs
-            .filter { activeBusinessId.isBlank() || it.businessId.isBlank() || it.businessId == activeBusinessId }
+            .filter {
+                activeBusinessId.isBlank() ||
+                    it.businessId.isBlank() ||
+                    it.businessId == activeBusinessId ||
+                    knownBusinessIds.size <= 1
+            }
             .forEach { sms ->
                 val resolvedPartyId = sms.partyId ?: parties.firstOrNull {
                     !it.phone.isNullOrBlank() &&
@@ -456,5 +462,61 @@ object HistoryAggregator {
         SharedTxStatus.REJECTED -> if (lang == AppLanguage.BN) "প্রত্যাখ্যাত" else "Rejected"
         SharedTxStatus.EDIT_PENDING -> if (lang == AppLanguage.BN) "সংশোধন বাকি" else "Edit Pending"
         SharedTxStatus.CANCELLED -> if (lang == AppLanguage.BN) "বাতিল" else "Cancelled"
+    }
+
+    fun buildPlainTextReport(
+        lang: AppLanguage,
+        businessName: String,
+        businessPhone: String?,
+        timeline: HistoryTimelineResult
+    ): String {
+        val headerPhone = businessPhone?.trim()?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        val sb = StringBuilder()
+        if (lang == AppLanguage.BN) {
+            sb.appendLine("[$businessName$headerPhone — দৈনিক হিস্ট্রি ও SMS রিপোর্ট]")
+            sb.appendLine("মোট এন্ট্রি: ${MoneyFormatter.toBanglaDigits(timeline.summary.totalEvents.toString())} | পাঠানো SMS: ${MoneyFormatter.toBanglaDigits(timeline.summary.smsCount.toString())}")
+            sb.appendLine("আয় / বিক্রি: ${MoneyFormatter.formatPaisa(timeline.summary.totalInflowPaisa, lang)} | ক্রয় / খরচ: ${MoneyFormatter.formatPaisa(timeline.summary.totalOutflowPaisa, lang)}")
+        } else {
+            sb.appendLine("[$businessName$headerPhone — Daily History & SMS Report]")
+            sb.appendLine("Total Entries: ${timeline.summary.totalEvents} | Sent SMS: ${timeline.summary.smsCount}")
+            sb.appendLine("Inflow / Sales: ${MoneyFormatter.formatPaisa(timeline.summary.totalInflowPaisa, lang)} | Outflow: ${MoneyFormatter.formatPaisa(timeline.summary.totalOutflowPaisa, lang)}")
+        }
+        sb.appendLine("----------------------------------------")
+
+        for (day in timeline.dayGroups) {
+            sb.appendLine()
+            sb.appendLine("=== ${MoneyFormatter.formatDate(day.dayStartMs, lang)} (${day.items.size}) ===")
+            for (item in day.items) {
+                val timeStr = MoneyFormatter.formatDateTime(item.timestampMs, lang)
+                when (item) {
+                    is HistoryTimelineItem.SmsLogItem -> {
+                        val s = item.entity
+                        sb.appendLine("• [SMS] ${s.partyName} (${s.phoneNumber}) • $timeStr [${s.deliveryChannel}]")
+                        s.messageBody.lines().forEach { line ->
+                            sb.appendLine("   $line")
+                        }
+                    }
+                    is HistoryTimelineItem.LedgerTxItem -> {
+                        val amt = MoneyFormatter.formatPaisa(item.entity.amountPaisa, lang)
+                        val meta = item.subtitle.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                        sb.appendLine("• ${item.title}: $amt ($timeStr)$meta")
+                    }
+                    is HistoryTimelineItem.SharedTxItem -> {
+                        val amt = MoneyFormatter.formatPaisa(item.entity.amountPaisa, lang)
+                        val meta = item.subtitle.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                        sb.appendLine("• ${item.title}: $amt ($timeStr)$meta")
+                    }
+                    is HistoryTimelineItem.StockMovementItem -> {
+                        val sign = if (item.isStockIn) "+" else "-"
+                        val meta = item.subtitle.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                        sb.appendLine("• ${item.title}: $sign${item.entity.qtyDelta} ${item.unit} ($timeStr)$meta")
+                    }
+                    is HistoryTimelineItem.AuditLogItem -> {
+                        sb.appendLine("• [Audit] ${item.title} ($timeStr): ${item.subtitle}")
+                    }
+                }
+            }
+        }
+        return sb.toString().trimEnd()
     }
 }

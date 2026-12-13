@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -100,7 +101,8 @@ fun TransactionFormScreen(
         note: String?,
         productSummary: String?,
         linkedProductId: String?,
-        stockQtyDelta: Long
+        stockQtyDelta: Long,
+        openSmsAfterSave: Boolean
     ) -> Unit,
     onSaveSharedRequest: (
         party: PartyEntity,
@@ -109,7 +111,8 @@ fun TransactionFormScreen(
         paidPaisa: Long,
         itemDescription: String?,
         note: String?,
-        txDateEpochMs: Long
+        txDateEpochMs: Long,
+        openSmsAfterSave: Boolean
     ) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -716,70 +719,74 @@ fun TransactionFormScreen(
                 )
             }
 
-            Button(
-                onClick = {
-                    val totalPaisa = MoneyFormatter.parseTakaToPaisa(amountInput)
-                    if (totalPaisa == null || totalPaisa <= 0L) {
-                        validationError = if (lang == AppLanguage.BN) "সঠিক টাকার পরিমাণ লিখুন" else "Enter a valid positive amount"
-                        return@Button
+            fun submitForm(openSmsAfterSave: Boolean) {
+                val totalPaisa = MoneyFormatter.parseTakaToPaisa(amountInput)
+                if (totalPaisa == null || totalPaisa <= 0L) {
+                    validationError = if (lang == AppLanguage.BN) "সঠিক টাকার পরিমাণ লিখুন" else "Enter a valid positive amount"
+                    return
+                }
+                if (isSharedMode) {
+                    val party = selectedParty
+                    if (party == null || party.counterpartyUid.isNullOrBlank()) {
+                        validationError = if (lang == AppLanguage.BN)
+                            "অনুগ্রহ করে একটি যুক্ত দোকান বা দুই পক্ষের কন্টাক্ট বাছুন"
+                        else
+                            "Please select a linked shop or counterparty contact"
+                        return
                     }
-                    if (isSharedMode) {
-                        val party = selectedParty
-                        if (party == null || party.counterpartyUid.isNullOrBlank()) {
-                            validationError = if (lang == AppLanguage.BN)
-                                "অনুগ্রহ করে একটি যুক্ত দোকান বা দুই পক্ষের কন্টাক্ট বাছুন"
-                            else
-                                "Please select a linked shop or counterparty contact"
-                            return@Button
-                        }
-                        val paidPaisa = if (selectedSharedDirection == SharedTxDirection.PAYMENT_MADE) totalPaisa else parsedPaidPaisa
-                        if (paidPaisa > totalPaisa) {
-                            validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
-                            return@Button
-                        }
-                        onSaveSharedRequest(
-                            party,
-                            selectedSharedDirection,
-                            totalPaisa,
-                            paidPaisa,
-                            itemDescInput.ifBlank { null },
-                            noteInput.ifBlank { null },
-                            txDateMs
-                        )
-                    } else {
-                        val needsParty = selectedLedgerType == LedgerTxType.CREDIT_SALE ||
-                            selectedLedgerType == LedgerTxType.CASH_RECEIVED ||
-                            selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT ||
-                            selectedLedgerType == LedgerTxType.PURCHASE
-                        if (needsParty && selectedParty == null) {
-                            validationError = if (lang == AppLanguage.BN)
-                                "বাকি বা পাওনা-দেনা হিসাবের জন্য কাস্টমার/সাপ্লায়ার বাছুন"
-                            else
-                                "Please select a customer or supplier for credit/payment entries"
-                            return@Button
-                        }
-                        val paidPaisa = if (supportsPartialPayment) parsedPaidPaisa else totalPaisa
-                        if (paidPaisa > totalPaisa) {
-                            validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
-                            return@Button
-                        }
-                        val stockDelta = if (supportsStockSelection && selectedProduct != null) {
-                            stockQtyInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                        } else 0L
+                    val paidPaisa = if (selectedSharedDirection == SharedTxDirection.PAYMENT_MADE) totalPaisa else parsedPaidPaisa
+                    if (paidPaisa > totalPaisa) {
+                        validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
+                        return
+                    }
+                    onSaveSharedRequest(
+                        party,
+                        selectedSharedDirection,
+                        totalPaisa,
+                        paidPaisa,
+                        itemDescInput.ifBlank { null },
+                        noteInput.ifBlank { null },
+                        txDateMs,
+                        openSmsAfterSave
+                    )
+                } else {
+                    val needsParty = selectedLedgerType == LedgerTxType.CREDIT_SALE ||
+                        selectedLedgerType == LedgerTxType.CASH_RECEIVED ||
+                        selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT ||
+                        selectedLedgerType == LedgerTxType.PURCHASE
+                    if (needsParty && selectedParty == null) {
+                        validationError = if (lang == AppLanguage.BN)
+                            "বাকি বা পাওনা-দেনা হিসাবের জন্য কাস্টমার/সাপ্লায়ার বাছুন"
+                        else
+                            "Please select a customer or supplier for credit/payment entries"
+                        return
+                    }
+                    val paidPaisa = if (supportsPartialPayment) parsedPaidPaisa else totalPaisa
+                    if (paidPaisa > totalPaisa) {
+                        validationError = if (lang == AppLanguage.BN) "জমা টাকা মোট টাকার চেয়ে বেশি হতে পারবে না" else "Paid amount cannot exceed total"
+                        return
+                    }
+                    val stockDelta = if (supportsStockSelection && selectedProduct != null) {
+                        stockQtyInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                    } else 0L
 
-                        onSaveLedgerTx(
-                            selectedParty?.id,
-                            selectedLedgerType,
-                            totalPaisa,
-                            paidPaisa,
-                            txDateMs,
-                            noteInput.ifBlank { null },
-                            itemDescInput.ifBlank { null },
-                            selectedProduct?.uuid,
-                            stockDelta
-                        )
-                    }
-                },
+                    onSaveLedgerTx(
+                        selectedParty?.id,
+                        selectedLedgerType,
+                        totalPaisa,
+                        paidPaisa,
+                        txDateMs,
+                        noteInput.ifBlank { null },
+                        itemDescInput.ifBlank { null },
+                        selectedProduct?.uuid,
+                        stockDelta,
+                        openSmsAfterSave
+                    )
+                }
+            }
+
+            Button(
+                onClick = { submitForm(openSmsAfterSave = false) },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -787,6 +794,21 @@ fun TransactionFormScreen(
                     .testTag("btn_save_transaction")
             ) {
                 Text(strings.save)
+            }
+
+            if (selectedParty != null) {
+                OutlinedButton(
+                    onClick = { submitForm(openSmsAfterSave = true) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("btn_save_and_send_sms")
+                ) {
+                    Icon(Icons.Rounded.Sms, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.saveAndSendSms)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

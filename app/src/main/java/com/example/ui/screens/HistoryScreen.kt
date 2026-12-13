@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -41,6 +43,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -82,6 +86,7 @@ import com.example.ui.components.ScrollableDialogColumn
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
+import com.example.util.PdfStatementGenerator
 import com.example.util.SmsIntentHelper
 import com.example.util.SmsTemplateType
 import java.text.SimpleDateFormat
@@ -107,13 +112,16 @@ fun HistoryScreen(
     var specificDateMs by rememberSaveable { mutableStateOf<Long?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
     var selectedSmsItem by remember { mutableStateOf<HistoryTimelineItem.SmsLogItem?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val activeBizId = state.activeBusiness?.id ?: ""
+    val knownBusinessIds = remember(state.businesses) { state.businesses.map { it.id }.toSet() }
     val timelineResult = remember(
         state.currentUserId,
         activeBizId,
+        knownBusinessIds,
         state.parties,
         state.ledgerTransactions,
         state.sharedTransactions,
@@ -141,7 +149,8 @@ fun HistoryScreen(
             dateRange = selectedDateRange,
             specificDateMs = specificDateMs,
             searchQuery = searchQuery,
-            lang = lang
+            lang = lang,
+            knownBusinessIds = knownBusinessIds
         )
     }
 
@@ -150,7 +159,7 @@ fun HistoryScreen(
             .fillMaxSize()
             .imePadding()
     ) {
-        // Header Row with Settings Button
+        // Header Row with Export & Settings Buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,17 +182,73 @@ fun HistoryScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("history_settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = strings.navSettings,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(
+                        onClick = { showExportMenu = true },
+                        enabled = timelineResult.dayGroups.isNotEmpty(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("history_export_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = strings.exportHistoryTitle,
+                            tint = if (timelineResult.dayGroups.isNotEmpty()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showExportMenu,
+                        onDismissRequest = { showExportMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                            text = { Text(strings.exportHistoryPdf) },
+                            onClick = {
+                                showExportMenu = false
+                                PdfStatementGenerator.generateAndShareHistoryPdf(
+                                    context = context,
+                                    lang = lang,
+                                    businessName = state.activeBusiness?.name ?: strings.appName,
+                                    businessPhone = state.activeBusiness?.phone,
+                                    timeline = timelineResult
+                                )
+                            },
+                            modifier = Modifier.testTag("menu_export_history_pdf")
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                            text = { Text(strings.exportHistoryText) },
+                            onClick = {
+                                showExportMenu = false
+                                val reportText = HistoryAggregator.buildPlainTextReport(
+                                    lang = lang,
+                                    businessName = state.activeBusiness?.name ?: strings.appName,
+                                    businessPhone = state.activeBusiness?.phone,
+                                    timeline = timelineResult
+                                )
+                                SmsIntentHelper.shareSmsText(context, strings.exportHistoryTitle, reportText)
+                            },
+                            modifier = Modifier.testTag("menu_export_history_text")
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("history_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = strings.navSettings,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 

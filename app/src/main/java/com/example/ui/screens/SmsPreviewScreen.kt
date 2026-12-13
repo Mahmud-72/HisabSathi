@@ -95,6 +95,7 @@ fun SmsPreviewScreen(
     val partyBalance = state.partyBalances.firstOrNull { it.party.id == party.id }
     val currentDueAbs = abs((partyBalance?.receivablePaisa ?: 0L) - (partyBalance?.payablePaisa ?: 0L))
     val businessName = state.activeBusiness?.name ?: strings.appName
+    val businessPhone = state.activeBusiness?.phone
 
     val initialTemplate = remember(defaultTemplateRaw) {
         SmsTemplateType.entries.firstOrNull { it.name == defaultTemplateRaw } ?: SmsTemplateType.DUE_REMINDER
@@ -102,7 +103,7 @@ fun SmsPreviewScreen(
 
     var selectedTemplate by remember { mutableStateOf(initialTemplate) }
     var phoneInput by remember(party.phone) { mutableStateOf(party.phone ?: "") }
-    var messageBody by remember(selectedTemplate, businessName, party.name, lastAmountPaisa, currentDueAbs, lang) {
+    var messageBody by remember(selectedTemplate, businessName, businessPhone, party.name, lastAmountPaisa, currentDueAbs, lang) {
         mutableStateOf(
             SmsIntentHelper.buildMessage(
                 templateType = selectedTemplate,
@@ -111,7 +112,8 @@ fun SmsPreviewScreen(
                 partyName = party.name,
                 amountPaisa = lastAmountPaisa,
                 currentDuePaisa = currentDueAbs,
-                dateMs = System.currentTimeMillis()
+                dateMs = System.currentTimeMillis(),
+                businessPhone = businessPhone
             )
         )
     }
@@ -164,7 +166,8 @@ fun SmsPreviewScreen(
                                 partyName = party.name,
                                 amountPaisa = lastAmountPaisa,
                                 currentDuePaisa = currentDueAbs,
-                                dateMs = System.currentTimeMillis()
+                                dateMs = System.currentTimeMillis(),
+                                businessPhone = businessPhone
                             )
                         },
                         label = { Text(label) },

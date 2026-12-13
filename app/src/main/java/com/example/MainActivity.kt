@@ -577,7 +577,7 @@ private fun AuthenticatedShell(
                                 onOpenAddParty = { type ->
                                     navController.navigate(HisabRoute.PartyForm(initialType = type.name))
                                 },
-                                onSaveLedgerTx = { partyId, txType, amt, paid, dateMs, note, prodSummary, prodId, qtyDelta ->
+                                onSaveLedgerTx = { partyId, txType, amt, paid, dateMs, note, prodSummary, prodId, qtyDelta, openSmsAfterSave ->
                                     viewModel.recordLedgerTransaction(
                                         partyId = partyId,
                                         txType = txType,
@@ -589,10 +589,30 @@ private fun AuthenticatedShell(
                                         linkedProductId = prodId,
                                         stockQtyDelta = qtyDelta
                                     ) {
-                                        navController.popBackStack()
+                                        if (openSmsAfterSave && !partyId.isNullOrBlank()) {
+                                            val tpl = when (txType) {
+                                                com.example.data.local.LedgerTxType.CASH_RECEIVED,
+                                                com.example.data.local.LedgerTxType.SUPPLIER_PAYMENT -> "PAYMENT_RECEIPT"
+                                                com.example.data.local.LedgerTxType.CREDIT_SALE,
+                                                com.example.data.local.LedgerTxType.PURCHASE ->
+                                                    if (paid > 0L) "FULL_STATEMENT" else "DUE_REMINDER"
+                                                else -> "FULL_STATEMENT"
+                                            }
+                                            navController.navigate(
+                                                HisabRoute.SmsPreview(
+                                                    partyId = partyId,
+                                                    defaultTemplate = tpl,
+                                                    lastAmountPaisa = amt
+                                                )
+                                            ) {
+                                                popUpTo<HisabRoute.TransactionForm> { inclusive = true }
+                                            }
+                                        } else {
+                                            navController.popBackStack()
+                                        }
                                     }
                                 },
-                                onSaveSharedRequest = { party, dir, amt, paid, itemDesc, note, dateMs ->
+                                onSaveSharedRequest = { party, dir, amt, paid, itemDesc, note, dateMs, openSmsAfterSave ->
                                     viewModel.createSharedRequest(
                                         party = party,
                                         direction = dir,
@@ -602,7 +622,19 @@ private fun AuthenticatedShell(
                                         note = note,
                                         txDateEpochMs = dateMs
                                     ) {
-                                        navController.popBackStack()
+                                        if (openSmsAfterSave) {
+                                            navController.navigate(
+                                                HisabRoute.SmsPreview(
+                                                    partyId = party.id,
+                                                    defaultTemplate = "CUSTOMER_NOTICE",
+                                                    lastAmountPaisa = amt
+                                                )
+                                            ) {
+                                                popUpTo<HisabRoute.TransactionForm> { inclusive = true }
+                                            }
+                                        } else {
+                                            navController.popBackStack()
+                                        }
                                     }
                                 }
                             )

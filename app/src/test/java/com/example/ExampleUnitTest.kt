@@ -436,4 +436,76 @@ class ExampleUnitTest {
         assertEquals(1, decoded.smsLogs.size)
         assertEquals("লাইন ১\nলাইন ২ ৳ ৫০০", decoded.smsLogs.first().messageBody)
     }
+
+    @Test
+    fun smsTemplateWithShopPhone_andHistoryPlainTextReport_andMultiDeviceSmsScopeWork() {
+        val ts = 1_700_050_000_000L
+        val msgWithPhone = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.DUE_REMINDER,
+            lang = AppLanguage.BN,
+            businessName = "রহিম ট্রেডার্স",
+            partyName = "করিম",
+            amountPaisa = 50000L,
+            currentDuePaisa = 120000L,
+            dateMs = ts,
+            businessPhone = "01711000000"
+        )
+        assertTrue(msgWithPhone.contains("[রহিম ট্রেডার্স • 01711000000]"))
+
+        val smsFromOldDevice = SmsLogEntity(
+            id = "sms_old_phone",
+            ownerUid = "u1",
+            businessId = "old_device_biz_id",
+            partyId = null,
+            partyName = "সালমান",
+            phoneNumber = "01811223344",
+            templateType = "PAYMENT_RECEIPT",
+            messageBody = msgWithPhone,
+            deliveryChannel = "SMS_APP",
+            relatedAmountPaisa = 50000L,
+            balanceDuePaisa = 120000L,
+            sentAtEpochMs = ts,
+            createdAtMs = ts
+        )
+
+        val singleShopTimeline = HistoryAggregator.buildTimeline(
+            currentUserId = "u1",
+            activeBusinessId = "new_device_biz_id",
+            parties = emptyList(),
+            ledgerTransactions = emptyList(),
+            sharedTransactions = emptyList(),
+            smsLogs = listOf(smsFromOldDevice),
+            stockMovements = emptyList(),
+            products = emptyList(),
+            auditLogs = emptyList(),
+            knownBusinessIds = setOf("new_device_biz_id"),
+            nowMs = ts
+        )
+        assertEquals(1, singleShopTimeline.summary.smsCount)
+
+        val multiShopTimeline = HistoryAggregator.buildTimeline(
+            currentUserId = "u1",
+            activeBusinessId = "new_device_biz_id",
+            parties = emptyList(),
+            ledgerTransactions = emptyList(),
+            sharedTransactions = emptyList(),
+            smsLogs = listOf(smsFromOldDevice),
+            stockMovements = emptyList(),
+            products = emptyList(),
+            auditLogs = emptyList(),
+            knownBusinessIds = setOf("new_device_biz_id", "other_shop_id"),
+            nowMs = ts
+        )
+        assertEquals(0, multiShopTimeline.summary.smsCount)
+
+        val plainReport = HistoryAggregator.buildPlainTextReport(
+            lang = AppLanguage.BN,
+            businessName = "রহিম ট্রেডার্স",
+            businessPhone = "01711000000",
+            timeline = singleShopTimeline
+        )
+        assertTrue(plainReport.contains("রহিম ট্রেডার্স (01711000000)"))
+        assertTrue(plainReport.contains("সালমান (01811223344)"))
+        assertTrue(plainReport.contains("আপনার বর্তমান মোট বকেয়া"))
+    }
 }

@@ -24,11 +24,14 @@ object SmsIntentHelper {
         partyName: String,
         amountPaisa: Long,
         currentDuePaisa: Long,
-        dateMs: Long
+        dateMs: Long,
+        businessPhone: String? = null
     ): String {
         val cleanShop = businessName.trim().ifEmpty {
             if (lang == AppLanguage.BN) "হিসাবসাথী দোকান" else "HisabSathi Shop"
         }
+        val cleanShopPhone = businessPhone?.trim()?.takeIf { it.isNotBlank() }
+        val shopHeaderSuffix = cleanShopPhone?.let { " • $it" } ?: ""
         val cleanParty = partyName.trim().ifEmpty {
             if (lang == AppLanguage.BN) "সম্মানিত গ্রাহক" else "Valued Customer"
         }
@@ -40,7 +43,7 @@ object SmsIntentHelper {
         return if (lang == AppLanguage.BN) {
             when (templateType) {
                 SmsTemplateType.DUE_REMINDER -> buildString {
-                    appendLine("[$cleanShop]")
+                    appendLine("[$cleanShop$shopHeaderSuffix]")
                     appendLine("আসসালামু আলাইকুম $cleanParty,")
                     appendLine("তারিখ: $dateStr")
                     appendLine("আপনার বর্তমান মোট বকেয়া: $dueStr।")
@@ -48,7 +51,7 @@ object SmsIntentHelper {
                     append("ধন্যবাদ — $cleanShop")
                 }
                 SmsTemplateType.PAYMENT_RECEIPT -> buildString {
-                    appendLine("[$cleanShop — জমা রসিদ]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — জমা রসিদ]")
                     appendLine("প্রিয় $cleanParty,")
                     appendLine("সময়: $dateTimeStr")
                     appendLine("জমা প্রাপ্তি: $amtStr")
@@ -56,7 +59,7 @@ object SmsIntentHelper {
                     append("ধন্যবাদ — $cleanShop")
                 }
                 SmsTemplateType.FULL_STATEMENT -> buildString {
-                    appendLine("[$cleanShop — হিসাব বিবরণী]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — হিসাব বিবরণী]")
                     appendLine("নাম: $cleanParty")
                     appendLine("তারিখ: $dateStr")
                     appendLine("সর্বশেষ লেনদেন: $amtStr")
@@ -64,7 +67,7 @@ object SmsIntentHelper {
                     append("সঠিক হিসাবের জন্য সংরক্ষণ করুন — $cleanShop")
                 }
                 SmsTemplateType.CUSTOMER_NOTICE -> buildString {
-                    appendLine("[$cleanShop — হিসাব বার্তা]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — হিসাব বার্তা]")
                     appendLine("আসসালামু আলাইকুম $cleanParty,")
                     appendLine("$dateStr তারিখের লেনদেন ($amtStr) হিসাবসাথীতে যুক্ত করা হয়েছে।")
                     appendLine("বর্তমান নিট ব্যালেন্স: $dueStr।")
@@ -74,7 +77,7 @@ object SmsIntentHelper {
         } else {
             when (templateType) {
                 SmsTemplateType.DUE_REMINDER -> buildString {
-                    appendLine("[$cleanShop]")
+                    appendLine("[$cleanShop$shopHeaderSuffix]")
                     appendLine("Dear $cleanParty,")
                     appendLine("Date: $dateStr")
                     appendLine("Your current total due is $dueStr.")
@@ -82,7 +85,7 @@ object SmsIntentHelper {
                     append("Thank you — $cleanShop")
                 }
                 SmsTemplateType.PAYMENT_RECEIPT -> buildString {
-                    appendLine("[$cleanShop — Payment Receipt]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — Payment Receipt]")
                     appendLine("Dear $cleanParty,")
                     appendLine("Time: $dateTimeStr")
                     appendLine("Amount Received: $amtStr")
@@ -90,7 +93,7 @@ object SmsIntentHelper {
                     append("Thank you — $cleanShop")
                 }
                 SmsTemplateType.FULL_STATEMENT -> buildString {
-                    appendLine("[$cleanShop — Account Statement]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — Account Statement]")
                     appendLine("Name: $cleanParty")
                     appendLine("Date: $dateStr")
                     appendLine("Latest Entry: $amtStr")
@@ -98,7 +101,7 @@ object SmsIntentHelper {
                     append("Regards — $cleanShop")
                 }
                 SmsTemplateType.CUSTOMER_NOTICE -> buildString {
-                    appendLine("[$cleanShop — Ledger Notice]")
+                    appendLine("[$cleanShop$shopHeaderSuffix — Ledger Notice]")
                     appendLine("Hello $cleanParty,")
                     appendLine("Your transaction ($amtStr) on $dateStr has been recorded in HisabSathi.")
                     appendLine("Current Net Balance: $dueStr")

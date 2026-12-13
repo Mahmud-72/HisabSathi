@@ -158,7 +158,11 @@ data class AppStrings(
     val shareTextBtn: String,
     val resendSmsBtn: String,
     val smsCopiedNotice: String,
-    val smsLoggedNotice: String
+    val smsLoggedNotice: String,
+    val saveAndSendSms: String,
+    val exportHistoryTitle: String,
+    val exportHistoryPdf: String,
+    val exportHistoryText: String
 )
 
 val BengaliStrings = AppStrings(
@@ -305,7 +309,11 @@ val BengaliStrings = AppStrings(
     shareTextBtn = "শেয়ার",
     resendSmsBtn = "আবার SMS পাঠান",
     smsCopiedNotice = "হুবহু SMS কপি ও হিস্ট্রিতে সংরক্ষিত হয়েছে",
-    smsLoggedNotice = "পাঠানো SMS-এর হুবহু টেক্সট হিস্ট্রিতে সংরক্ষিত হয়েছে"
+    smsLoggedNotice = "পাঠানো SMS-এর হুবহু টেক্সট হিস্ট্রিতে সংরক্ষিত হয়েছে",
+    saveAndSendSms = "সংরক্ষণ ও SMS পাঠান",
+    exportHistoryTitle = "হিস্ট্রি ও SMS এক্সপোর্ট",
+    exportHistoryPdf = "PDF রিপোর্ট (শেয়ার / প্রিন্ট)",
+    exportHistoryText = "টেক্সট রিপোর্ট শেয়ার করুন"
 )
 
 val EnglishStrings = AppStrings(
@@ -452,7 +460,11 @@ val EnglishStrings = AppStrings(
     shareTextBtn = "Share",
     resendSmsBtn = "Resend SMS",
     smsCopiedNotice = "Exact SMS copied & logged to History",
-    smsLoggedNotice = "Exact SMS text logged to History"
+    smsLoggedNotice = "Exact SMS text logged to History",
+    saveAndSendSms = "Save & Send SMS",
+    exportHistoryTitle = "Export History & SMS",
+    exportHistoryPdf = "PDF Report (Share / Print)",
+    exportHistoryText = "Share Text Report"
 )
 
 val LocalStrings = staticCompositionLocalOf { BengaliStrings }
