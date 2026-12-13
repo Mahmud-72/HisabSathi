@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBusiness
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -26,12 +28,15 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -42,6 +47,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.MoneyFormatter
+import com.example.core.security.AppRoleMode
 import com.example.data.local.LedgerTxType
 import com.example.data.local.PartyType
 import com.example.data.local.SharedTxDirection
@@ -110,11 +117,16 @@ fun DashboardScreen(
     onSyncNow: () -> Unit,
     onRetrySync: () -> Unit,
     onResolveConflict: (com.example.data.local.SyncQueueEntity) -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onSelectRoleMode: (AppRoleMode) -> Unit = {},
+    onOpenAddShopkeeper: () -> Unit = {},
+    onOpenCustomerPurchase: () -> Unit = {},
+    onOpenCustomerPay: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val lang = state.preferences.language
+    val roleMode = state.preferences.preferredRoleMode
 
     var showBizMenu by remember { mutableStateOf(false) }
     var showAddBizDialog by remember { mutableStateOf(false) }
@@ -126,7 +138,10 @@ fun DashboardScreen(
 
     val preferredReceivableTab = remember(state.partyBalances) {
         val custRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.CUSTOMER }.sumOf { it.receivablePaisa }
-        val shopRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }.sumOf { it.receivablePaisa }
+        val shopRec = state.partyBalances.filter {
+            val pt = PartyType.safeParse(it.party.partyType)
+            pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER
+        }.sumOf { it.receivablePaisa }
         val supRec = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }.sumOf { it.receivablePaisa }
         when {
             custRec > 0L -> 0
@@ -137,13 +152,16 @@ fun DashboardScreen(
     }
     val preferredPayableTab = remember(state.partyBalances) {
         val supPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }.sumOf { it.payablePaisa }
-        val shopPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }.sumOf { it.payablePaisa }
+        val shopPay = state.partyBalances.filter {
+            val pt = PartyType.safeParse(it.party.partyType)
+            pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER
+        }.sumOf { it.payablePaisa }
         val custPay = state.partyBalances.filter { PartyType.safeParse(it.party.partyType) == PartyType.CUSTOMER }.sumOf { it.payablePaisa }
         when {
-            supPay > 0L -> 1
             shopPay > 0L -> 2
+            supPay > 0L -> 1
             custPay > 0L -> 0
-            else -> 1
+            else -> 2
         }
     }
 
@@ -329,6 +347,35 @@ fun DashboardScreen(
             }
         }
 
+        // Role Mode Switcher (All / Merchant / Customer)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = roleMode == AppRoleMode.ALL,
+                    onClick = { onSelectRoleMode(AppRoleMode.ALL) },
+                    label = { Text(strings.roleAll) },
+                    modifier = Modifier.testTag("chip_role_all")
+                )
+                FilterChip(
+                    selected = roleMode == AppRoleMode.MERCHANT,
+                    onClick = { onSelectRoleMode(AppRoleMode.MERCHANT) },
+                    label = { Text(strings.roleMerchant) },
+                    modifier = Modifier.testTag("chip_role_merchant")
+                )
+                FilterChip(
+                    selected = roleMode == AppRoleMode.CUSTOMER,
+                    onClick = { onSelectRoleMode(AppRoleMode.CUSTOMER) },
+                    label = { Text(strings.roleCustomer) },
+                    modifier = Modifier.testTag("chip_role_customer")
+                )
+            }
+        }
+
         // Sync Status Banner
         item {
             SyncStatusCard(
@@ -340,15 +387,53 @@ fun DashboardScreen(
             )
         }
 
+        if (roleMode == AppRoleMode.CUSTOMER && state.preferences.personalPhone.isNullOrBlank()) {
+            item {
+                Surface(
+                    color = hisabColors.pendingContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.personalPhoneHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = hisabColors.onPendingContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("btn_setup_customer_phone")) {
+                            Text(strings.navSettings)
+                        }
+                    }
+                }
+            }
+        }
+
         // Side-by-side Hero Balance Cards ("আমার পাওনা" & "আমার দেনা")
         item {
+            val recSub = if (roleMode == AppRoleMode.CUSTOMER) {
+                if (lang == AppLanguage.BN) "দোকানে অগ্রিম/পাব" else "Advance / Receivable"
+            } else {
+                strings.myReceivableSub
+            }
+            val paySub = if (roleMode == AppRoleMode.CUSTOMER) {
+                if (lang == AppLanguage.BN) "দোকানদারকে দিতে হবে" else "Owed to shopkeepers"
+            } else {
+                strings.myPayableSub
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 BalanceHeroCard(
                     title = strings.myReceivable,
-                    subtitle = strings.myReceivableSub,
+                    subtitle = recSub,
                     amountText = MoneyFormatter.formatPaisa(summary.totalReceivablePaisa, lang),
                     containerColor = hisabColors.receivableContainer,
                     accentColor = hisabColors.receivable,
@@ -357,12 +442,12 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("card_my_receivable"),
-                    onClick = { onOpenDenaPaona(preferredReceivableTab) }
+                    onClick = { onOpenDenaPaona(if (roleMode == AppRoleMode.CUSTOMER) 2 else preferredReceivableTab) }
                 )
 
                 BalanceHeroCard(
                     title = strings.myPayable,
-                    subtitle = strings.myPayableSub,
+                    subtitle = paySub,
                     amountText = MoneyFormatter.formatPaisa(summary.totalPayablePaisa, lang),
                     containerColor = hisabColors.payableContainer,
                     accentColor = hisabColors.payable,
@@ -371,7 +456,7 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("card_my_payable"),
-                    onClick = { onOpenDenaPaona(preferredPayableTab) }
+                    onClick = { onOpenDenaPaona(if (roleMode == AppRoleMode.CUSTOMER) 2 else preferredPayableTab) }
                 )
             }
         }
@@ -429,7 +514,7 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Actions (Merchant + Customer)
+        // Quick Actions (Role-aware: Merchant / Customer / All)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -437,57 +522,134 @@ fun DashboardScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = strings.newSaleDue,
-                        icon = Icons.Rounded.ReceiptLong,
-                        accent = hisabColors.receivable,
-                        modifier = Modifier.weight(1f).testTag("qa_new_sale"),
-                        onClick = onOpenNewSale
-                    )
-                    QuickActionTile(
-                        label = strings.receiveCash,
-                        icon = Icons.Rounded.Payments,
-                        accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f).testTag("qa_receive_cash"),
-                        onClick = onOpenReceiveCash
-                    )
-                    QuickActionTile(
-                        label = strings.supplierPay,
-                        icon = Icons.Rounded.ArrowUpward,
-                        accent = hisabColors.payable,
-                        modifier = Modifier.weight(1f).testTag("qa_supplier_pay"),
-                        onClick = onOpenSupplierPay
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = strings.shopRequest,
-                        icon = Icons.Rounded.Storefront,
-                        accent = hisabColors.pending,
-                        modifier = Modifier.weight(1f).testTag("qa_shop_request"),
-                        onClick = onOpenShopRequest
-                    )
-                    QuickActionTile(
-                        label = strings.scanQr,
-                        icon = Icons.Rounded.QrCodeScanner,
-                        accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f).testTag("qa_scan_qr"),
-                        onClick = onOpenQrScan
-                    )
-                    QuickActionTile(
-                        label = strings.myShopQr,
-                        icon = Icons.Rounded.QrCode2,
-                        accent = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.weight(1f).testTag("qa_my_qr"),
-                        onClick = onOpenMyQr
-                    )
+                if (roleMode == AppRoleMode.CUSTOMER) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = if (lang == AppLanguage.BN) "দোকান থেকে বাকি" else "Shop Credit Entry",
+                            icon = Icons.Rounded.ShoppingBag,
+                            accent = hisabColors.payable,
+                            modifier = Modifier.weight(1f).testTag("qa_customer_credit"),
+                            onClick = onOpenCustomerPurchase
+                        )
+                        QuickActionTile(
+                            label = if (lang == AppLanguage.BN) "দোকানদারকে পরিশোধ" else "Pay Shopkeeper",
+                            icon = Icons.Rounded.Payments,
+                            accent = hisabColors.receivable,
+                            modifier = Modifier.weight(1f).testTag("qa_customer_pay"),
+                            onClick = onOpenCustomerPay
+                        )
+                        QuickActionTile(
+                            label = if (lang == AppLanguage.BN) "দোকানদার যোগ" else "Add Shopkeeper",
+                            icon = Icons.Rounded.PersonAdd,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f).testTag("qa_add_shopkeeper"),
+                            onClick = onOpenAddShopkeeper
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = strings.shopRequest,
+                            icon = Icons.Rounded.Storefront,
+                            accent = hisabColors.pending,
+                            modifier = Modifier.weight(1f).testTag("qa_shop_request"),
+                            onClick = onOpenShopRequest
+                        )
+                        QuickActionTile(
+                            label = strings.scanQr,
+                            icon = Icons.Rounded.QrCodeScanner,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f).testTag("qa_scan_qr"),
+                            onClick = onOpenQrScan
+                        )
+                        QuickActionTile(
+                            label = strings.shopsAndShopkeepersTab,
+                            icon = Icons.Rounded.Groups,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f).testTag("qa_shops_list"),
+                            onClick = { onOpenDenaPaona(2) }
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = strings.newSaleDue,
+                            icon = Icons.Rounded.ReceiptLong,
+                            accent = hisabColors.receivable,
+                            modifier = Modifier.weight(1f).testTag("qa_new_sale"),
+                            onClick = onOpenNewSale
+                        )
+                        QuickActionTile(
+                            label = strings.receiveCash,
+                            icon = Icons.Rounded.Payments,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f).testTag("qa_receive_cash"),
+                            onClick = onOpenReceiveCash
+                        )
+                        QuickActionTile(
+                            label = strings.supplierPay,
+                            icon = Icons.Rounded.ArrowUpward,
+                            accent = hisabColors.payable,
+                            modifier = Modifier.weight(1f).testTag("qa_supplier_pay"),
+                            onClick = onOpenSupplierPay
+                        )
+                    }
+                    if (roleMode == AppRoleMode.ALL) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickActionTile(
+                                label = strings.shopRequest,
+                                icon = Icons.Rounded.Storefront,
+                                accent = hisabColors.pending,
+                                modifier = Modifier.weight(1f).testTag("qa_shop_request"),
+                                onClick = onOpenShopRequest
+                            )
+                            QuickActionTile(
+                                label = strings.scanQr,
+                                icon = Icons.Rounded.QrCodeScanner,
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f).testTag("qa_scan_qr"),
+                                onClick = onOpenQrScan
+                            )
+                            QuickActionTile(
+                                label = strings.myShopQr,
+                                icon = Icons.Rounded.QrCode2,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f).testTag("qa_my_qr"),
+                                onClick = onOpenMyQr
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickActionTile(
+                                label = strings.myShopQr,
+                                icon = Icons.Rounded.QrCode2,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f).testTag("qa_my_qr"),
+                                onClick = onOpenMyQr
+                            )
+                            QuickActionTile(
+                                label = strings.navStockReport,
+                                icon = Icons.Rounded.Storefront,
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f).testTag("qa_merchant_shops"),
+                                onClick = { onOpenDenaPaona(0) }
+                            )
+                        }
+                    }
                 }
             }
         }

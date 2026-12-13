@@ -20,12 +20,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -81,7 +83,8 @@ fun StockAndReportsScreen(
         stockQty: Long,
         lowStockThreshold: Long
     ) -> Unit,
-    onAdjustStock: (productId: String, type: MovementType, qtyDelta: Long, note: String?) -> Unit
+    onAdjustStock: (productId: String, type: MovementType, qtyDelta: Long, note: String?) -> Unit,
+    onDeleteProduct: ((productUuid: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -96,6 +99,7 @@ fun StockAndReportsScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showProductDialog by remember { mutableStateOf(false) }
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var deletingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var stockAdjustTarget by remember { mutableStateOf<Pair<ProductEntity, MovementType>?>(null) }
 
     Column(
@@ -192,13 +196,28 @@ fun StockAndReportsScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            editingProduct = product
-                                            showProductDialog = true
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                editingProduct = product
+                                                showProductDialog = true
+                                            },
+                                            modifier = Modifier.testTag("btn_edit_product_${product.uuid}")
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
                                         }
-                                    ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
+                                        if (onDeleteProduct != null) {
+                                            IconButton(
+                                                onClick = { deletingProduct = product },
+                                                modifier = Modifier.testTag("btn_delete_product_${product.uuid}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = strings.delete,
+                                                    tint = hisabColors.payable
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -430,6 +449,42 @@ fun StockAndReportsScreen(
             onSave = { name, sku, unit, buyPaisa, sellPaisa, qty, low ->
                 showProductDialog = false
                 onSaveProduct(editingProduct?.uuid, name, sku, unit, buyPaisa, sellPaisa, qty, low)
+            },
+            onDelete = if (editingProduct != null && onDeleteProduct != null) {
+                {
+                    val target = editingProduct
+                    showProductDialog = false
+                    deletingProduct = target
+                }
+            } else null
+        )
+    }
+
+    deletingProduct?.let { prod ->
+        AlertDialog(
+            onDismissRequest = { deletingProduct = null },
+            title = { Text("${strings.delete}: ${prod.name}") },
+            text = {
+                Text(
+                    if (lang == AppLanguage.BN)
+                        "\"${prod.name}\" এবং এর স্টক তালিকা মুছে যাবে। আগের লেনদেনের টেক্সট সারাংশ অপরিবর্তিত থাকবে।"
+                    else
+                        "Delete \"${prod.name}\" from inventory? Past transaction text summaries remain intact."
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        val uuid = prod.uuid
+                        deletingProduct = null
+                        onDeleteProduct?.invoke(uuid)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_product")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { deletingProduct = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -467,7 +522,8 @@ private fun ReportMetricRow(
 private fun ProductFormDialog(
     existing: ProductEntity?,
     onDismiss: () -> Unit,
-    onSave: (name: String, sku: String?, unit: String, buy: Long, sell: Long, qty: Long, low: Long) -> Unit
+    onSave: (name: String, sku: String?, unit: String, buy: Long, sell: Long, qty: Long, low: Long) -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val focusManager = LocalFocusManager.current
@@ -571,6 +627,20 @@ private fun ProductFormDialog(
                         .fillMaxWidth()
                         .bringIntoViewOnFocus()
                 )
+                if (onDelete != null) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LocalHisabColors.current.payable),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("btn_delete_product_dialog")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.delete)
+                    }
+                }
             }
         },
         confirmButton = {

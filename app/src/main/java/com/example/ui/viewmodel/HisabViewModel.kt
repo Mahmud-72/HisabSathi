@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.i18n.AppLanguage
 import com.example.core.security.AppLockManager
+import com.example.core.security.AppRoleMode
 import com.example.core.security.UserPreferences
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BusinessEntity
@@ -21,9 +22,11 @@ import com.example.data.local.SyncQueueEntity
 import com.example.data.local.SyncQueueStatus
 import com.example.data.remote.ShopDirectoryEntry
 import com.example.data.repository.HisabRepository
+import com.example.data.repository.PartyDeleteStats
 import com.example.domain.BalanceCalculator
 import com.example.domain.DashboardSummary
 import com.example.domain.PartyBalanceSummary
+import com.example.util.SmsRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,8 +109,25 @@ class HisabViewModel(
                 email = userEmail,
                 preferredLang = lang
             )
+            runAutoSmsPurge()
             cloudListenerJob = repository.startCloudSyncListeners(viewModelScope, currentUserId)
         }
+    }
+
+    fun onAppForegroundResume() {
+        viewModelScope.launch {
+            runAutoSmsPurge()
+        }
+    }
+
+    private suspend fun runAutoSmsPurge() {
+        val lastTrusted = uiState.value.preferences.lastTrustedEpochMs
+        repository.purgeExpiredSmsLogs(
+            uid = currentUserId,
+            nowMs = System.currentTimeMillis(),
+            lastTrustedEpochMs = lastTrusted,
+            onTrustedTimeObserved = { appLockManager.updateLastTrustedEpochMs(it) }
+        )
     }
 
     private val coreSliceFlow = combine(
@@ -238,11 +258,42 @@ class HisabViewModel(
         viewModelScope.launch { appLockManager.setActiveBusinessId(businessId) }
     }
 
+    fun setPreferredRoleMode(mode: AppRoleMode) {
+        viewModelScope.launch { appLockManager.setPreferredRoleMode(mode) }
+    }
+
+    fun savePersonalPhone(phone: String?, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            appLockManager.setPersonalPhone(phone)
+            repository.updateUserPersonalProfile(currentUserId, phone)
+            onDone()
+        }
+    }
+
+    fun archiveSharedTx(txUuid: String) {
+        viewModelScope.launch { appLockManager.archiveSharedTx(txUuid) }
+    }
+
+    fun unarchiveSharedTx(txUuid: String) {
+        viewModelScope.launch { appLockManager.unarchiveSharedTx(txUuid) }
+    }
+
     fun saveBusiness(id: String?, name: String, phone: String?, address: String?, discoverable: Boolean, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.saveBusiness(id, name, phone, address, discoverable)
                 .onSuccess {
                     appLockManager.setActiveBusinessId(it.id)
+                    onDone()
+                }
+                .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
+    fun deleteBusiness(businessId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteBusinessCascade(businessId)
+                .onSuccess { fallbackId ->
+                    appLockManager.setActiveBusinessId(fallbackId)
                     onDone()
                 }
                 .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
@@ -266,6 +317,19 @@ class HisabViewModel(
         viewModelScope.launch {
             repository.saveParty(id, bizId, name, phone, address, note, partyType)
                 .onSuccess { onSaved(it) }
+                .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
+    suspend fun getPartyDeleteStats(partyId: String): PartyDeleteStats {
+        val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id ?: ""
+        return repository.getPartyDeleteStats(currentUserId, partyId, bizId)
+    }
+
+    fun deletePartyCascade(partyId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deletePartyCascade(partyId)
+                .onSuccess { onDone() }
                 .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
         }
     }
@@ -337,6 +401,14 @@ class HisabViewModel(
         }
     }
 
+    fun deleteLedgerTransaction(txUuid: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteLedgerTransaction(txUuid)
+                .onSuccess { onDone() }
+                .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
     fun createSharedRequest(
         party: PartyEntity,
         direction: SharedTxDirection,
@@ -349,13 +421,14 @@ class HisabViewModel(
     ) {
         val myBiz = uiState.value.activeBusiness
         val myName = userDisplayName.ifBlank { myBiz?.name ?: "User" }
+        val myCustomerPhone = uiState.value.preferences.personalPhone ?: myBiz?.phone
         val isLinkedShop = PartyType.safeParse(party.partyType) == PartyType.LINKED_SHOP
         val merchantUid = if (isLinkedShop) (party.counterpartyUid ?: "") else currentUserId
         val merchantBizId = if (isLinkedShop) (party.linkedShopId ?: "") else (myBiz?.id ?: "")
         val merchantName = if (isLinkedShop) party.name else (myBiz?.name ?: myName)
         val customerUid = if (isLinkedShop) currentUserId else (party.counterpartyUid ?: "")
         val customerName = if (isLinkedShop) myName else party.name
-        val customerPhone = if (isLinkedShop) null else party.phone
+        val customerPhone = if (isLinkedShop) myCustomerPhone else party.phone
 
         if (merchantUid.isBlank() || customerUid.isBlank() || merchantBizId.isBlank()) {
             transientState.update {
@@ -446,6 +519,14 @@ class HisabViewModel(
         }
     }
 
+    fun deleteProduct(productUuid: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteProduct(productUuid)
+                .onSuccess { onDone() }
+                .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
     fun recordSmsLog(
         partyId: String?,
         partyName: String,
@@ -455,6 +536,7 @@ class HisabViewModel(
         deliveryChannel: String = "SMS_APP",
         relatedAmountPaisa: Long = 0L,
         balanceDuePaisa: Long = 0L,
+        senderRole: SmsRole = SmsRole.MERCHANT_TO_CUSTOMER,
         onSaved: () -> Unit = {}
     ) {
         val bizId = uiState.value.activeBusiness?.id ?: uiState.value.businesses.firstOrNull()?.id ?: ""
@@ -468,7 +550,8 @@ class HisabViewModel(
                 messageBody = messageBody,
                 deliveryChannel = deliveryChannel,
                 relatedAmountPaisa = relatedAmountPaisa,
-                balanceDuePaisa = balanceDuePaisa
+                balanceDuePaisa = balanceDuePaisa,
+                senderRole = senderRole
             ).onSuccess { onSaved() }
                 .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
         }
@@ -477,6 +560,7 @@ class HisabViewModel(
     fun syncNow() {
         viewModelScope.launch {
             transientState.update { it.copy(isSyncing = true) }
+            runAutoSmsPurge()
             repository.syncNow()
                 .onFailure { e -> transientState.update { it.copy(errorMessage = e.localizedMessage) } }
             transientState.update { it.copy(isSyncing = false) }

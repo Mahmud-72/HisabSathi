@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import com.example.R
 import com.example.core.i18n.MoneyFormatter
 import com.example.data.local.AuditLogEntity
@@ -30,7 +31,11 @@ import com.example.data.remote.ShopDirectoryEntry
 import com.example.data.remote.StockMovementSyncPayload
 import com.example.data.remote.SyncEngine
 import com.example.data.remote.handleFirestoreError
+import com.example.domain.BalanceCalculator
+import com.example.util.SmsRetentionHelper
+import com.example.util.SmsRole
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -46,6 +51,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -128,13 +134,22 @@ data class BackupSmsLog(
     val deliveryChannel: String = "SMS_APP",
     val relatedAmountPaisa: Long = 0L,
     val balanceDuePaisa: Long = 0L,
-    val sentAtEpochMs: Long
+    val sentAtEpochMs: Long,
+    val expiresAtEpochMs: Long = 0L,
+    val senderRole: String = "MERCHANT_TO_CUSTOMER"
+)
+
+data class PartyDeleteStats(
+    val privateTxCount: Int,
+    val netSignedPaisa: Long,
+    val hasLinkedSharedTxs: Boolean
 )
 
 class HisabRepository(
     private val localDb: HisabDatabase,
     private val firestore: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val autoSyncOnMutation: Boolean = true
 ) {
     constructor(context: Context) : this(
         localDb = HisabDatabase.getInstance(context),
@@ -245,6 +260,24 @@ class HisabRepository(
 
             syncEngine.processQueue(uid)
             Result.success(defaultBizId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPersonalProfile(uid: String, phone: String?): Result<Unit> {
+        return try {
+            require(uid.isNotBlank()) { "Blank user id" }
+            val cleanPhone = phone?.let { MoneyFormatter.normalizeBdPhone(it) }?.takeIf { it.isNotBlank() }?.take(40)
+            val userRef = firestore.collection("users").document(uid)
+            val updateMap = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            updateMap["phone"] = cleanPhone ?: FieldValue.delete()
+            userRef.update(updateMap).await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -887,6 +920,199 @@ class HisabRepository(
         syncEngine.enqueue(ownerUid, SyncEntityType.AUDIT_LOG, id, SyncOperation.UPSERT, payload)
     }
 
+    suspend fun getPartyDeleteStats(uid: String, partyId: String, businessId: String): PartyDeleteStats {
+        val party = localDb.partyDao().getById(partyId)
+        val partyTxs = localDb.ledgerTxDao().getByPartyId(partyId)
+        val allShared = localDb.sharedTxDao().getForUser(uid)
+        val hasShared = if (party != null) {
+            val type = PartyType.safeParse(party.partyType)
+            allShared.any { stx ->
+                when (type) {
+                    PartyType.LINKED_SHOP -> stx.customerUid == uid &&
+                        (stx.merchantBusinessId == party.linkedShopId || stx.merchantUid == party.counterpartyUid)
+                    PartyType.CUSTOMER -> stx.merchantUid == uid &&
+                        stx.merchantBusinessId == businessId &&
+                        party.counterpartyUid != null &&
+                        stx.customerUid == party.counterpartyUid
+                    PartyType.SUPPLIER, PartyType.SHOPKEEPER -> false
+                }
+            }
+        } else false
+        val summary = if (party != null) {
+            BalanceCalculator.calculatePartyBalances(uid, businessId, listOf(party), partyTxs, allShared).firstOrNull()
+        } else null
+        val netSigned = (summary?.receivablePaisa ?: 0L) - (summary?.payablePaisa ?: 0L)
+        return PartyDeleteStats(
+            privateTxCount = partyTxs.size,
+            netSignedPaisa = netSigned,
+            hasLinkedSharedTxs = hasShared
+        )
+    }
+
+    suspend fun deleteLedgerTransaction(txUuid: String, uidOverride: String? = null): Result<Unit> {
+        return try {
+            val uid = uidOverride ?: requireUserId()
+            val existing = localDb.ledgerTxDao().getByUuid(txUuid)
+                ?: return Result.failure(IllegalArgumentException("Transaction not found"))
+            val prevSummary = "type=${existing.txType} amt=${MoneyFormatter.formatPaisaEditable(existing.amountPaisa)} paid=${MoneyFormatter.formatPaisaEditable(existing.paidPaisa)}"
+            localDb.withTransaction {
+                appendAuditLog(
+                    ownerUid = uid,
+                    targetUuid = txUuid,
+                    entityType = "LEDGER_TX",
+                    action = "DELETE",
+                    previousSummary = prevSummary,
+                    newSummary = "DELETED"
+                )
+                localDb.ledgerTxDao().deleteByUuid(txUuid)
+                syncEngine.enqueue(uid, SyncEntityType.LEDGER_TX, txUuid, SyncOperation.DELETE)
+            }
+            if (autoSyncOnMutation) runCatching { syncEngine.processQueue(uid) }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePartyCascade(partyId: String, uidOverride: String? = null): Result<Unit> {
+        return try {
+            val uid = uidOverride ?: requireUserId()
+            val party = localDb.partyDao().getById(partyId)
+                ?: return Result.failure(IllegalArgumentException("Party not found"))
+            val partyTxs = localDb.ledgerTxDao().getByPartyId(partyId)
+            val linkedSms = localDb.smsLogDao().getByPartyId(partyId)
+
+            localDb.withTransaction {
+                appendAuditLog(
+                    ownerUid = uid,
+                    targetUuid = partyId,
+                    entityType = "PARTY",
+                    action = "DELETE",
+                    previousSummary = "${party.name} (${party.partyType}, txs=${partyTxs.size})",
+                    newSummary = "DELETED (SMS preserved=${linkedSms.size})"
+                )
+                // Preserve sent SMS history cleanly — only clear party link; NEVER delete SMS logs manually
+                localDb.smsLogDao().unlinkParty(partyId)
+                for (sms in linkedSms) {
+                    syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, sms.id, SyncOperation.UPSERT)
+                }
+                localDb.ledgerTxDao().deleteByPartyId(partyId)
+                for (tx in partyTxs) {
+                    syncEngine.enqueue(uid, SyncEntityType.LEDGER_TX, tx.uuid, SyncOperation.DELETE)
+                }
+                localDb.partyDao().deleteById(partyId)
+                syncEngine.enqueue(uid, SyncEntityType.PARTY, partyId, SyncOperation.DELETE)
+            }
+            if (autoSyncOnMutation) runCatching { syncEngine.processQueue(uid) }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProduct(productUuid: String, uidOverride: String? = null): Result<Unit> {
+        return try {
+            val uid = uidOverride ?: requireUserId()
+            val product = localDb.productDao().getByUuid(productUuid)
+                ?: return Result.failure(IllegalArgumentException("Product not found"))
+            localDb.withTransaction {
+                appendAuditLog(
+                    ownerUid = uid,
+                    targetUuid = productUuid,
+                    entityType = "PRODUCT",
+                    action = "DELETE",
+                    previousSummary = "${product.name} qty=${product.stockQty}",
+                    newSummary = "DELETED"
+                )
+                localDb.productDao().deleteByUuid(productUuid)
+                syncEngine.enqueue(uid, SyncEntityType.PRODUCT, productUuid, SyncOperation.DELETE)
+            }
+            if (autoSyncOnMutation) runCatching { syncEngine.processQueue(uid) }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBusinessCascade(businessId: String, uidOverride: String? = null): Result<String> {
+        return try {
+            val uid = uidOverride ?: requireUserId()
+            val businesses = localDb.businessDao().getBusinesses(uid)
+            require(businesses.size > 1) { "At least one business must remain" }
+            val target = businesses.firstOrNull { it.id == businessId }
+                ?: return Result.failure(IllegalArgumentException("Business not found"))
+            val fallback = businesses.firstOrNull { it.id != businessId && it.defaultBusiness }
+                ?: businesses.first { it.id != businessId }
+
+            val parties = localDb.partyDao().getByBusinessId(businessId)
+            val txs = localDb.ledgerTxDao().getByBusinessId(businessId)
+            val products = localDb.productDao().getByBusinessId(businessId)
+            val smsLogs = localDb.smsLogDao().getByBusinessId(businessId)
+
+            localDb.withTransaction {
+                if (target.defaultBusiness && !fallback.defaultBusiness) {
+                    localDb.businessDao().upsert(
+                        fallback.copy(
+                            defaultBusiness = true,
+                            syncStatus = SyncStatus.PENDING_UPDATE.name,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    syncEngine.enqueue(uid, SyncEntityType.BUSINESS, fallback.id, SyncOperation.UPSERT)
+                }
+
+                // Reassign sent SMS history to surviving business so 3-month retention stays 100% intact
+                if (smsLogs.isNotEmpty()) {
+                    localDb.smsLogDao().reassignBusiness(businessId, fallback.id)
+                    for (sms in smsLogs) {
+                        syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, sms.id, SyncOperation.UPSERT)
+                    }
+                }
+
+                localDb.ledgerTxDao().deleteByBusinessId(businessId)
+                for (tx in txs) {
+                    syncEngine.enqueue(uid, SyncEntityType.LEDGER_TX, tx.uuid, SyncOperation.DELETE)
+                }
+
+                localDb.partyDao().deleteByBusinessId(businessId)
+                for (p in parties) {
+                    syncEngine.enqueue(uid, SyncEntityType.PARTY, p.id, SyncOperation.DELETE)
+                }
+
+                localDb.productDao().deleteByBusinessId(businessId)
+                for (pr in products) {
+                    syncEngine.enqueue(uid, SyncEntityType.PRODUCT, pr.uuid, SyncOperation.DELETE)
+                }
+
+                localDb.productDao().deleteMovementsByBusinessId(businessId)
+                localDb.businessDao().deleteById(businessId)
+                syncEngine.enqueue(uid, SyncEntityType.BUSINESS, businessId, SyncOperation.DELETE)
+                syncEngine.enqueue(uid, SyncEntityType.SHOP_DIRECTORY, businessId, SyncOperation.DELETE)
+
+                appendAuditLog(
+                    ownerUid = uid,
+                    targetUuid = businessId,
+                    entityType = "BUSINESS",
+                    action = "DELETE",
+                    previousSummary = "${target.name} (parties=${parties.size}, txs=${txs.size}, products=${products.size})",
+                    newSummary = "DELETED; SMS reassigned=${smsLogs.size} -> ${fallback.name}"
+                )
+            }
+            if (autoSyncOnMutation) runCatching { syncEngine.processQueue(uid) }
+            Result.success(fallback.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun recordSmsLog(
         businessId: String,
         partyId: String?,
@@ -896,13 +1122,15 @@ class HisabRepository(
         messageBody: String,
         deliveryChannel: String = "SMS_APP",
         relatedAmountPaisa: Long = 0L,
-        balanceDuePaisa: Long = 0L
+        balanceDuePaisa: Long = 0L,
+        senderRole: SmsRole = SmsRole.MERCHANT_TO_CUSTOMER
     ): Result<SmsLogEntity> {
         return try {
             val uid = requireUserId()
             val cleanBody = messageBody.trimEnd().take(4000)
             require(cleanBody.isNotBlank()) { "SMS body cannot be blank" }
             val now = System.currentTimeMillis()
+            val expiresAt = SmsRetentionHelper.computeExpiryEpochMs(now)
             val id = "sms_${UUID.randomUUID().toString().replace("-", "").take(18)}"
             val cleanPhone = MoneyFormatter.normalizeBdPhone(phoneNumber).ifBlank { phoneNumber.trim() }.take(40)
             val entity = SmsLogEntity(
@@ -916,8 +1144,10 @@ class HisabRepository(
                 messageBody = cleanBody,
                 deliveryChannel = deliveryChannel,
                 relatedAmountPaisa = max(0L, relatedAmountPaisa),
-                balanceDuePaisa = max(0L, balanceDuePaisa),
+                balanceDuePaisa = balanceDuePaisa,
                 sentAtEpochMs = now,
+                expiresAtEpochMs = expiresAt,
+                senderRole = senderRole.name,
                 syncStatus = SyncStatus.PENDING_CREATE.name,
                 createdAtMs = now
             )
@@ -929,6 +1159,66 @@ class HisabRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredSmsLogs(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis(),
+        lastTrustedEpochMs: Long = 0L,
+        onTrustedTimeObserved: suspend (Long) -> Unit = {}
+    ): Result<Int> {
+        return try {
+            if (uid.isBlank()) return Result.success(0)
+            val effectiveNow = if (SmsRetentionHelper.isClockForwardJumpSuspicious(nowMs, lastTrustedEpochMs)) {
+                val serverMs = fetchFirestoreServerTimeMs(uid) ?: return Result.success(0)
+                onTrustedTimeObserved(serverMs)
+                serverMs
+            } else {
+                if (nowMs > lastTrustedEpochMs) {
+                    onTrustedTimeObserved(nowMs)
+                }
+                nowMs
+            }
+            val purged = purgeExpiredSmsLogsAtVerifiedTime(uid, effectiveNow)
+            Result.success(purged)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredSmsLogsAtVerifiedTime(uid: String, verifiedNowMs: Long): Int {
+        if (uid.isBlank()) return 0
+        val logs = localDb.smsLogDao().getSmsLogs(uid)
+        var purgedCount = 0
+        for (log in logs) {
+            val resolvedExpiry = SmsRetentionHelper.resolveExpiryEpochMs(log.sentAtEpochMs, log.expiresAtEpochMs)
+            if (log.expiresAtEpochMs <= 0L) {
+                localDb.smsLogDao().upsert(log.copy(expiresAtEpochMs = resolvedExpiry))
+            }
+            if (verifiedNowMs >= resolvedExpiry) {
+                localDb.smsLogDao().deleteExpiredById(log.id)
+                syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, log.id, SyncOperation.DELETE)
+                purgedCount++
+            }
+        }
+        if (purgedCount > 0 && autoSyncOnMutation) {
+            runCatching { syncEngine.processQueue(uid) }
+        }
+        return purgedCount
+    }
+
+    private suspend fun fetchFirestoreServerTimeMs(uid: String): Long? {
+        if (!autoSyncOnMutation) return null
+        return withTimeoutOrNull(4_000L) {
+            runCatching {
+                val userRef = firestore.collection("users").document(uid)
+                userRef.update("updatedAt", FieldValue.serverTimestamp()).await()
+                val snap = userRef.get().await()
+                snap.getTimestamp("updatedAt")?.toDate()?.time
+            }.getOrNull()
         }
     }
 
@@ -961,8 +1251,10 @@ class HisabRepository(
             userDoc.collection("businesses").snapshots()
                 .catch { e -> handleListenerError(e, uid, "users/$uid/businesses") }
                 .collect { snap ->
+                    val pendingDeletes = localDb.syncQueueDao().getPendingDeleteEntityUuids(uid).toSet()
                     val localMap = localDb.businessDao().getBusinesses(uid).associateBy { it.id }
                     val merged = snap.documents.mapNotNull { doc ->
+                        if (doc.id in pendingDeletes) return@mapNotNull null
                         val data = doc.data ?: return@mapNotNull null
                         val local = localMap[doc.id]
                         if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
@@ -976,8 +1268,10 @@ class HisabRepository(
             userDoc.collection("parties").snapshots()
                 .catch { e -> handleListenerError(e, uid, "users/$uid/parties") }
                 .collect { snap ->
+                    val pendingDeletes = localDb.syncQueueDao().getPendingDeleteEntityUuids(uid).toSet()
                     val localMap = localDb.partyDao().getParties(uid).associateBy { it.id }
                     val merged = snap.documents.mapNotNull { doc ->
+                        if (doc.id in pendingDeletes) return@mapNotNull null
                         val data = doc.data ?: return@mapNotNull null
                         val local = localMap[doc.id]
                         if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
@@ -991,8 +1285,10 @@ class HisabRepository(
             userDoc.collection("ledger_transactions").snapshots()
                 .catch { e -> handleListenerError(e, uid, "users/$uid/ledger_transactions") }
                 .collect { snap ->
+                    val pendingDeletes = localDb.syncQueueDao().getPendingDeleteEntityUuids(uid).toSet()
                     val localMap = localDb.ledgerTxDao().getTransactions(uid).associateBy { it.uuid }
                     val merged = snap.documents.mapNotNull { doc ->
+                        if (doc.id in pendingDeletes) return@mapNotNull null
                         val data = doc.data ?: return@mapNotNull null
                         val local = localMap[doc.id]
                         if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
@@ -1006,8 +1302,10 @@ class HisabRepository(
             userDoc.collection("products").snapshots()
                 .catch { e -> handleListenerError(e, uid, "users/$uid/products") }
                 .collect { snap ->
+                    val pendingDeletes = localDb.syncQueueDao().getPendingDeleteEntityUuids(uid).toSet()
                     val localMap = localDb.productDao().getProducts(uid).associateBy { it.uuid }
                     val merged = snap.documents.mapNotNull { doc ->
+                        if (doc.id in pendingDeletes) return@mapNotNull null
                         val data = doc.data ?: return@mapNotNull null
                         val local = localMap[doc.id]
                         if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
@@ -1045,12 +1343,21 @@ class HisabRepository(
             userDoc.collection("sms_logs").snapshots()
                 .catch { e -> handleListenerError(e, uid, "users/$uid/sms_logs") }
                 .collect { snap ->
+                    val pendingDeletes = localDb.syncQueueDao().getPendingDeleteEntityUuids(uid).toSet()
                     val localMap = localDb.smsLogDao().getSmsLogs(uid).associateBy { it.id }
+                    val now = System.currentTimeMillis()
                     val merged = snap.documents.mapNotNull { doc ->
+                        if (doc.id in pendingDeletes) return@mapNotNull null
                         val data = doc.data ?: return@mapNotNull null
                         val local = localMap[doc.id]
-                        if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
+                        val mapped = if (local != null && local.syncStatus != SyncStatus.SYNCED.name) local
                         else FirestoreMappers.mapSmsLogFromDoc(doc.id, data)
+                        if (SmsRetentionHelper.isExpired(mapped.sentAtEpochMs, mapped.expiresAtEpochMs, now)) {
+                            syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, doc.id, SyncOperation.DELETE)
+                            null
+                        } else {
+                            mapped
+                        }
                     }
                     if (merged.isNotEmpty()) localDb.smsLogDao().upsertAll(merged)
                 }
@@ -1192,17 +1499,19 @@ class HisabRepository(
                 },
                 smsLogs = localDb.smsLogDao().getSmsLogs(uid).map {
                     BackupSmsLog(
-                        it.id,
-                        it.businessId,
-                        it.partyId,
-                        it.partyName,
-                        it.phoneNumber,
-                        it.templateType,
-                        it.messageBody,
-                        it.deliveryChannel,
-                        it.relatedAmountPaisa,
-                        it.balanceDuePaisa,
-                        it.sentAtEpochMs
+                        id = it.id,
+                        businessId = it.businessId,
+                        partyId = it.partyId,
+                        partyName = it.partyName,
+                        phoneNumber = it.phoneNumber,
+                        templateType = it.templateType,
+                        messageBody = it.messageBody,
+                        deliveryChannel = it.deliveryChannel,
+                        relatedAmountPaisa = it.relatedAmountPaisa,
+                        balanceDuePaisa = it.balanceDuePaisa,
+                        sentAtEpochMs = it.sentAtEpochMs,
+                        expiresAtEpochMs = SmsRetentionHelper.resolveExpiryEpochMs(it.sentAtEpochMs, it.expiresAtEpochMs),
+                        senderRole = it.senderRole
                     )
                 }
             )
@@ -1243,25 +1552,30 @@ class HisabRepository(
                 count++
             }
             bundle.smsLogs.forEach { s ->
-                val entity = SmsLogEntity(
-                    id = s.id,
-                    ownerUid = uid,
-                    businessId = s.businessId,
-                    partyId = s.partyId,
-                    partyName = s.partyName,
-                    phoneNumber = s.phoneNumber,
-                    templateType = s.templateType,
-                    messageBody = s.messageBody,
-                    deliveryChannel = s.deliveryChannel,
-                    relatedAmountPaisa = s.relatedAmountPaisa,
-                    balanceDuePaisa = s.balanceDuePaisa,
-                    sentAtEpochMs = s.sentAtEpochMs,
-                    syncStatus = SyncStatus.PENDING_CREATE.name,
-                    createdAtMs = now
-                )
-                localDb.smsLogDao().upsert(entity)
-                syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, entity.id, SyncOperation.UPSERT)
-                count++
+                val resolvedExpiry = SmsRetentionHelper.resolveExpiryEpochMs(s.sentAtEpochMs, s.expiresAtEpochMs)
+                if (!SmsRetentionHelper.isExpired(s.sentAtEpochMs, resolvedExpiry, now)) {
+                    val entity = SmsLogEntity(
+                        id = s.id,
+                        ownerUid = uid,
+                        businessId = s.businessId,
+                        partyId = s.partyId,
+                        partyName = s.partyName,
+                        phoneNumber = s.phoneNumber,
+                        templateType = s.templateType,
+                        messageBody = s.messageBody,
+                        deliveryChannel = s.deliveryChannel,
+                        relatedAmountPaisa = s.relatedAmountPaisa,
+                        balanceDuePaisa = s.balanceDuePaisa,
+                        sentAtEpochMs = s.sentAtEpochMs,
+                        expiresAtEpochMs = resolvedExpiry,
+                        senderRole = s.senderRole,
+                        syncStatus = SyncStatus.PENDING_CREATE.name,
+                        createdAtMs = now
+                    )
+                    localDb.smsLogDao().upsert(entity)
+                    syncEngine.enqueue(uid, SyncEntityType.SMS_LOG, entity.id, SyncOperation.UPSERT)
+                    count++
+                }
             }
             syncEngine.processQueue(uid)
             Result.success(count)

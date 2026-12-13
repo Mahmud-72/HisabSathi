@@ -2,11 +2,13 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,19 +85,23 @@ fun DenaPaonaScreen(
     val supplierCount = remember(state.partyBalances) {
         state.partyBalances.count { PartyType.safeParse(it.party.partyType) == PartyType.SUPPLIER }
     }
-    val linkedShopCount = remember(state.partyBalances) {
-        state.partyBalances.count { PartyType.safeParse(it.party.partyType) == PartyType.LINKED_SHOP }
-    }
-
-    val targetType = when (selectedTab) {
-        0 -> PartyType.CUSTOMER
-        1 -> PartyType.SUPPLIER
-        else -> PartyType.LINKED_SHOP
+    val shopCount = remember(state.partyBalances) {
+        state.partyBalances.count {
+            val pt = PartyType.safeParse(it.party.partyType)
+            pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER
+        }
     }
 
     val filtered = remember(state.partyBalances, selectedTab, searchQuery) {
         state.partyBalances
-            .filter { PartyType.safeParse(it.party.partyType) == targetType }
+            .filter {
+                val pt = PartyType.safeParse(it.party.partyType)
+                when (selectedTab) {
+                    0 -> pt == PartyType.CUSTOMER
+                    1 -> pt == PartyType.SUPPLIER
+                    else -> pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER
+                }
+            }
             .filter {
                 if (searchQuery.isBlank()) true
                 else {
@@ -173,7 +179,9 @@ fun DenaPaonaScreen(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -191,7 +199,7 @@ fun DenaPaonaScreen(
             FilterChip(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                label = { Text("${strings.linkedShops} ($linkedShopCount)", maxLines = 1) },
+                label = { Text("${strings.shopsAndShopkeepersTab} ($shopCount)", maxLines = 1) },
                 modifier = Modifier.testTag("tab_linked_shops")
             )
         }
@@ -201,7 +209,14 @@ fun DenaPaonaScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = { onOpenAddParty(if (selectedTab == 1) PartyType.SUPPLIER else PartyType.CUSTOMER) },
+                onClick = {
+                    val addType = when (selectedTab) {
+                        1 -> PartyType.SUPPLIER
+                        2 -> PartyType.SHOPKEEPER
+                        else -> PartyType.CUSTOMER
+                    }
+                    onOpenAddParty(addType)
+                },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -210,7 +225,13 @@ fun DenaPaonaScreen(
             ) {
                 Icon(Icons.Rounded.PersonAdd, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(strings.addCustomerSupplier, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (selectedTab == 2) {
+                        if (lang == AppLanguage.BN) "নতুন দোকানদার" else "Add Shopkeeper"
+                    } else strings.addCustomerSupplier,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             OutlinedButton(
@@ -294,6 +315,25 @@ fun DenaPaonaScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                val pt = PartyType.safeParse(summary.party.partyType)
+                                if (pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Surface(
+                                        color = if (pt == PartyType.LINKED_SHOP) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (pt == PartyType.LINKED_SHOP) {
+                                                if (lang == AppLanguage.BN) "যুক্ত দোকান (অ্যাপ)" else "Linked Shop"
+                                            } else {
+                                                if (lang == AppLanguage.BN) "ম্যানুয়াল দোকানদার (SMS)" else "Shopkeeper (SMS)"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                                 if (summary.pendingSharedCount > 0) {
                                     Spacer(Modifier.height(4.dp))

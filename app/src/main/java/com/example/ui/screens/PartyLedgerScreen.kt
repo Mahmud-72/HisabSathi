@@ -23,12 +23,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,12 +67,14 @@ import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxStatus
+import com.example.data.repository.PartyDeleteStats
 import com.example.ui.components.ScrollableDialogColumn
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.util.PdfStatementGenerator
 import com.example.util.StatementLine
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,7 +86,10 @@ fun PartyLedgerScreen(
     onOpenSms: (lastAmountPaisa: Long) -> Unit,
     onEditParty: () -> Unit,
     onEditLedgerTx: (txUuid: String, newAmountPaisa: Long, newPaidPaisa: Long, newNote: String?) -> Unit,
-    onProposeSharedEdit: (txUuid: String, newAmountPaisa: Long, newPaidPaisa: Long, newNote: String?) -> Unit
+    onProposeSharedEdit: (txUuid: String, newAmountPaisa: Long, newPaidPaisa: Long, newNote: String?) -> Unit,
+    onGetDeleteStats: (suspend (partyId: String) -> PartyDeleteStats)? = null,
+    onDeleteParty: ((partyId: String) -> Unit)? = null,
+    onDeleteLedgerTx: ((txUuid: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -114,14 +121,24 @@ fun PartyLedgerScreen(
                         party.counterpartyUid != null &&
                         stx.customerUid == party.counterpartyUid
                 }
-                PartyType.SUPPLIER -> false
+                PartyType.SUPPLIER,
+                PartyType.SHOPKEEPER -> false
             }
         }
     }
 
     var showAuditDialog by remember { mutableStateOf(false) }
     var editingLedgerTx by remember { mutableStateOf<LedgerTransactionEntity?>(null) }
+    var deletingLedgerTx by remember { mutableStateOf<LedgerTransactionEntity?>(null) }
     var editingSharedTx by remember { mutableStateOf<SharedTransactionEntity?>(null) }
+    var showDeletePartyDialog by remember { mutableStateOf(false) }
+    var partyDeleteStats by remember { mutableStateOf<PartyDeleteStats?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(showDeletePartyDialog, party.id) {
+        if (showDeletePartyDialog && onGetDeleteStats != null) {
+            partyDeleteStats = onGetDeleteStats(party.id)
+        }
+    }
 
     val relatedIds = remember(ledgerTxs, sharedTxs, party.id) {
         (ledgerTxs.map { it.uuid } + sharedTxs.map { it.txUuid } + party.id).toSet()
@@ -161,6 +178,18 @@ fun PartyLedgerScreen(
                             Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
                         }
                     }
+                    if (onDeleteParty != null) {
+                        IconButton(
+                            onClick = { showDeletePartyDialog = true },
+                            modifier = Modifier.testTag("btn_delete_party_ledger")
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.delete,
+                                tint = hisabColors.payable
+                            )
+                        }
+                    }
                 }
             )
         },
@@ -183,7 +212,12 @@ fun PartyLedgerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val isShopRole = partyType == PartyType.LINKED_SHOP || partyType == PartyType.SHOPKEEPER
                 val netLabel = when {
+                    isShopRole && netSigned < 0L ->
+                        if (lang == AppLanguage.BN) "দোকানদারকে দিতে হবে (আমার দেনা)" else "Due to Shopkeeper"
+                    isShopRole && netSigned > 0L ->
+                        if (lang == AppLanguage.BN) "দোকানদারের কাছে পাওনা / অগ্রিম" else "Advance at Shopkeeper"
                     netSigned > 0L -> strings.myReceivable
                     netSigned < 0L -> strings.myPayable
                     else -> strings.netBalance
@@ -395,8 +429,25 @@ fun PartyLedgerScreen(
                                     text = MoneyFormatter.formatPaisa(tx.amountPaisa, lang),
                                     style = MaterialTheme.typography.titleMedium
                                 )
-                                IconButton(onClick = { editingLedgerTx = tx }) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
+                                Row {
+                                    IconButton(
+                                        onClick = { editingLedgerTx = tx },
+                                        modifier = Modifier.testTag("btn_edit_ledger_tx_${tx.uuid}")
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
+                                    }
+                                    if (onDeleteLedgerTx != null) {
+                                        IconButton(
+                                            onClick = { deletingLedgerTx = tx },
+                                            modifier = Modifier.testTag("btn_delete_ledger_tx_${tx.uuid}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = strings.delete,
+                                                tint = hisabColors.payable
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -461,6 +512,84 @@ fun PartyLedgerScreen(
             onSave = { amt, paid, n ->
                 editingSharedTx = null
                 onProposeSharedEdit(stx.txUuid, amt, paid, n)
+            }
+        )
+    }
+
+    deletingLedgerTx?.let { tx ->
+        AlertDialog(
+            onDismissRequest = { deletingLedgerTx = null },
+            title = { Text(strings.delete) },
+            text = {
+                Text(
+                    if (lang == AppLanguage.BN)
+                        "এই লেনদেনটি (${MoneyFormatter.formatPaisa(tx.amountPaisa, lang)}) স্থায়ীভাবে মুছে ফেলতে চান?"
+                    else
+                        "Delete this ledger transaction (${MoneyFormatter.formatPaisa(tx.amountPaisa, lang)})?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        val uuid = tx.uuid
+                        deletingLedgerTx = null
+                        onDeleteLedgerTx?.invoke(uuid)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_ledger_tx")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { deletingLedgerTx = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showDeletePartyDialog && onDeleteParty != null) {
+        val stats = partyDeleteStats
+        val warningText = if (lang == AppLanguage.BN) {
+            buildString {
+                append("\"${party.name}\" মুছে ফেললে")
+                if (stats != null && stats.privateTxCount > 0) {
+                    append(" ${stats.privateTxCount}টি ব্যক্তিগত হিসাব (নিট ব্যালেন্স ${MoneyFormatter.formatPaisa(abs(stats.netSignedPaisa), lang)}) স্থায়ীভাবে মুছে যাবে।")
+                } else {
+                    append(" ব্যক্তিগত হিসাব মুছে যাবে।")
+                }
+                if (stats?.hasLinkedSharedTxs == true) {
+                    append(" দুই পক্ষের অনুমোদিত শেয়ার্ড ইতিহাস নিরাপদ থাকবে।")
+                }
+                append(" পাঠানো SMS হিস্ট্রি মোছা হবে না এবং ৩ মাস পর্যন্ত সংরক্ষিত থাকবে।")
+            }
+        } else {
+            buildString {
+                append("Deleting \"${party.name}\" will permanently remove")
+                if (stats != null && stats.privateTxCount > 0) {
+                    append(" ${stats.privateTxCount} private transactions (net ${MoneyFormatter.formatPaisa(abs(stats.netSignedPaisa), lang)}).")
+                } else {
+                    append(" its private ledger records.")
+                }
+                if (stats?.hasLinkedSharedTxs == true) {
+                    append(" Verified two-party shared entries remain preserved.")
+                }
+                append(" Sent SMS history is never manually deleted and stays for 3 months.")
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showDeletePartyDialog = false },
+            title = { Text("${strings.delete}: ${party.name}") },
+            text = { Text(warningText) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        showDeletePartyDialog = false
+                        onDeleteParty(party.id)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_party_ledger")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeletePartyDialog = false }) { Text(strings.cancel) }
             }
         )
     }

@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.MoneyFormatter
+import com.example.core.security.AppRoleMode
 import com.example.data.local.LedgerTxType
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
@@ -167,7 +168,7 @@ fun TransactionFormScreen(
                     isSharedMode = true
                 } else {
                     isSharedMode = false
-                    if (pType == PartyType.SUPPLIER &&
+                    if ((pType == PartyType.SUPPLIER || pType == PartyType.SHOPKEEPER) &&
                         selectedLedgerType != LedgerTxType.PURCHASE &&
                         selectedLedgerType != LedgerTxType.SUPPLIER_PAYMENT
                     ) {
@@ -186,15 +187,21 @@ fun TransactionFormScreen(
 
     val isSupplierPreferredType = !isSharedMode &&
         (selectedLedgerType == LedgerTxType.PURCHASE || selectedLedgerType == LedgerTxType.SUPPLIER_PAYMENT)
+    val isCustomerRoleContext = state.preferences.preferredRoleMode == AppRoleMode.CUSTOMER ||
+        selectedParty?.let { PartyType.safeParse(it.partyType) == PartyType.SHOPKEEPER } == true
 
-    val availableParties = remember(state.parties, activeBizId, isSharedMode, isSupplierPreferredType) {
+    val availableParties = remember(state.parties, activeBizId, isSharedMode, isSupplierPreferredType, isCustomerRoleContext) {
         if (isSharedMode) {
             state.parties.filter {
                 PartyType.safeParse(it.partyType) == PartyType.LINKED_SHOP ||
                     (it.businessId == activeBizId && !it.counterpartyUid.isNullOrBlank())
             }
         } else {
-            val preferredType = if (isSupplierPreferredType) PartyType.SUPPLIER else PartyType.CUSTOMER
+            val preferredType = when {
+                isSupplierPreferredType && isCustomerRoleContext -> PartyType.SHOPKEEPER
+                isSupplierPreferredType -> PartyType.SUPPLIER
+                else -> PartyType.CUSTOMER
+            }
             state.parties
                 .filter {
                     it.businessId == activeBizId && PartyType.safeParse(it.partyType) != PartyType.LINKED_SHOP
@@ -332,12 +339,19 @@ fun TransactionFormScreen(
                     )
                 }
             } else {
+                val purchaseLabel = if (isCustomerRoleContext) {
+                    if (lang == AppLanguage.BN) "দোকান থেকে বাকি" else "Credit from Shop"
+                } else strings.txPurchase
+                val payLabel = if (isCustomerRoleContext) {
+                    if (lang == AppLanguage.BN) "দোকানদারকে পরিশোধ" else "Pay Shopkeeper"
+                } else strings.txSupplierPayment
+
                 val txTypes = listOf(
                     LedgerTxType.CREDIT_SALE to strings.txCreditSale,
                     LedgerTxType.CASH_SALE to strings.txCashSale,
                     LedgerTxType.CASH_RECEIVED to strings.txCashReceived,
-                    LedgerTxType.SUPPLIER_PAYMENT to strings.txSupplierPayment,
-                    LedgerTxType.PURCHASE to strings.txPurchase,
+                    LedgerTxType.SUPPLIER_PAYMENT to payLabel,
+                    LedgerTxType.PURCHASE to purchaseLabel,
                     LedgerTxType.OTHER_INCOME to strings.txOtherIncome,
                     LedgerTxType.OTHER_EXPENSE to strings.txOtherExpense
                 )
@@ -383,12 +397,17 @@ fun TransactionFormScreen(
             }
 
             // Party Selector
-            val targetNewPartyType = if (isSupplierPreferredType) PartyType.SUPPLIER else PartyType.CUSTOMER
+            val targetNewPartyType = when {
+                isSupplierPreferredType && isCustomerRoleContext -> PartyType.SHOPKEEPER
+                isSupplierPreferredType -> PartyType.SUPPLIER
+                else -> PartyType.CUSTOMER
+            }
             val partyRoleLabel: (PartyEntity) -> String = { p ->
                 when (PartyType.safeParse(p.partyType)) {
                     PartyType.CUSTOMER -> if (lang == AppLanguage.BN) "কাস্টমার" else "Customer"
                     PartyType.SUPPLIER -> if (lang == AppLanguage.BN) "সাপ্লায়ার" else "Supplier"
                     PartyType.LINKED_SHOP -> if (lang == AppLanguage.BN) "যুক্ত দোকান" else "Linked Shop"
+                    PartyType.SHOPKEEPER -> if (lang == AppLanguage.BN) "দোকানদার" else "Shopkeeper"
                 }
             }
 
@@ -412,6 +431,8 @@ fun TransactionFormScreen(
                             "${it.name}$phoneSuffix • [${partyRoleLabel(it)}]"
                         } ?: if (isSharedMode) {
                             if (lang == AppLanguage.BN) "যুক্ত দোকান বা ক্রেতা বাছুন" else "Select Linked Shop / Partner"
+                        } else if (isSupplierPreferredType && isCustomerRoleContext) {
+                            if (lang == AppLanguage.BN) "দোকানদার / সাপ্লায়ার বাছুন" else "Select Shopkeeper / Supplier"
                         } else if (isSupplierPreferredType) {
                             if (lang == AppLanguage.BN) "সাপ্লায়ার বাছুন" else "Select Supplier"
                         } else {

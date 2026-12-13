@@ -13,9 +13,11 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -51,6 +53,9 @@ class SyncEngine(
         payloadJson: String = "{}"
     ) {
         val now = System.currentTimeMillis()
+        if (operation == SyncOperation.DELETE) {
+            localDb.syncQueueDao().deleteNonDeleteOpsForEntity(ownerUid, entityUuid)
+        }
         val existing = localDb.syncQueueDao().findActiveOp(ownerUid, entityUuid, operation.name)
         val entry = SyncQueueEntity(
             opId = existing?.opId ?: UUID.randomUUID().toString(),
@@ -77,10 +82,22 @@ class SyncEngine(
             val now = System.currentTimeMillis()
             localDb.syncQueueDao().upsert(item.copy(status = SyncQueueStatus.SYNCING.name, updatedAtMs = now))
             try {
-                executeQueueItem(ownerUid, item)
+                withTimeout(10_000L) {
+                    executeQueueItem(ownerUid, item)
+                }
                 localDb.syncQueueDao().deleteById(item.opId)
                 markLocalEntityStatus(item.entityType, item.entityUuid, SyncStatus.SYNCED)
                 syncedCount++
+            } catch (e: TimeoutCancellationException) {
+                localDb.syncQueueDao().upsert(
+                    item.copy(
+                        status = SyncQueueStatus.FAILED.name,
+                        retryCount = item.retryCount + 1,
+                        lastError = "Sync timed out (offline)",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                markLocalEntityStatus(item.entityType, item.entityUuid, SyncStatus.FAILED)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SyncConflictException) {
@@ -141,10 +158,14 @@ class SyncEngine(
 
         when (entityType) {
             SyncEntityType.BUSINESS -> {
-                val biz = localDb.businessDao().getById(item.entityUuid) ?: return
-                val docRef = userDoc.collection("businesses").document(biz.id)
-                if (operation == SyncOperation.DELETE) {
+                val biz = localDb.businessDao().getById(item.entityUuid)
+                val docRef = userDoc.collection("businesses").document(item.entityUuid)
+                if (operation == SyncOperation.DELETE || biz == null) {
                     docRef.delete().await()
+                    val dirRef = firestore.collection("shop_directory").document(item.entityUuid)
+                    if (dirRef.get().await().exists()) {
+                        dirRef.delete().await()
+                    }
                 } else {
                     val snap = docRef.get().await()
                     if (snap.exists()) docRef.update(biz.toUpdateMap()).await()
@@ -153,10 +174,10 @@ class SyncEngine(
             }
 
             SyncEntityType.SHOP_DIRECTORY -> {
-                val biz = localDb.businessDao().getById(item.entityUuid) ?: return
-                val dirRef = firestore.collection("shop_directory").document(biz.id)
-                val normalizedPhone = MoneyFormatter.normalizeBdPhone(biz.phone ?: "")
-                if (!biz.discoverable || normalizedPhone.length < 6) {
+                val biz = localDb.businessDao().getById(item.entityUuid)
+                val dirRef = firestore.collection("shop_directory").document(item.entityUuid)
+                val normalizedPhone = MoneyFormatter.normalizeBdPhone(biz?.phone ?: "")
+                if (operation == SyncOperation.DELETE || biz == null || !biz.discoverable || normalizedPhone.length < 6) {
                     val snap = dirRef.get().await()
                     if (snap.exists()) dirRef.delete().await()
                 } else {
@@ -270,7 +291,10 @@ class SyncEngine(
                 if (operation == SyncOperation.DELETE || smsLog == null) {
                     docRef.delete().await()
                 } else {
-                    if (!docRef.get().await().exists()) {
+                    val snap = docRef.get().await()
+                    if (snap.exists()) {
+                        docRef.update(smsLog.toUpdateMap()).await()
+                    } else {
                         docRef.set(smsLog.toCreateMap()).await()
                     }
                 }

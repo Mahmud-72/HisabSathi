@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncQueueEntity::class,
         SmsLogEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class HisabDatabase : RoomDatabase() {
@@ -63,6 +63,13 @@ abstract class HisabDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sms_logs` ADD COLUMN `expiresAtEpochMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `sms_logs` ADD COLUMN `senderRole` TEXT NOT NULL DEFAULT 'MERCHANT_TO_CUSTOMER'")
+            }
+        }
+
         @Volatile
         private var INSTANCE: HisabDatabase? = null
 
@@ -73,7 +80,7 @@ abstract class HisabDatabase : RoomDatabase() {
                     HisabDatabase::class.java,
                     "hisabsathi_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build().also { INSTANCE = it }
             }
         }

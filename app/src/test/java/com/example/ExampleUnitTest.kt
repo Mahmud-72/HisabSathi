@@ -19,7 +19,10 @@ import com.example.domain.HistoryAggregator
 import com.example.domain.HistoryCategory
 import com.example.domain.HistoryDateRange
 import com.example.util.SmsIntentHelper
+import com.example.util.SmsRetentionHelper
+import com.example.util.SmsRole
 import com.example.util.SmsTemplateType
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -507,5 +510,129 @@ class ExampleUnitTest {
         assertTrue(plainReport.contains("রহিম ট্রেডার্স (01711000000)"))
         assertTrue(plainReport.contains("সালমান (01811223344)"))
         assertTrue(plainReport.contains("আপনার বর্তমান মোট বকেয়া"))
+    }
+
+    @Test
+    fun smsRetentionHelper_computesIndependentThreeCalendarMonthsAndGuardsClockSkew() {
+        // Jan 31 -> +3 months -> Apr 30 (exact calendar 3 months)
+        val jan31 = Calendar.getInstance().apply {
+            set(2026, Calendar.JANUARY, 31, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val expJan = SmsRetentionHelper.computeExpiryEpochMs(jan31)
+        val expCal = Calendar.getInstance().apply { timeInMillis = expJan }
+        assertEquals(Calendar.APRIL, expCal.get(Calendar.MONTH))
+        assertEquals(30, expCal.get(Calendar.DAY_OF_MONTH))
+
+        // Feb 15 -> May 15
+        val feb15 = Calendar.getInstance().apply {
+            set(2026, Calendar.FEBRUARY, 15, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val expFeb = SmsRetentionHelper.computeExpiryEpochMs(feb15)
+
+        // Independent lifecycles: on May 1, Jan 31 record is expired, Feb 15 record still active
+        val may1 = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 1, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertTrue(SmsRetentionHelper.isExpired(jan31, expJan, may1))
+        assertTrue(!SmsRetentionHelper.isExpired(feb15, expFeb, may1))
+        assertEquals(14, SmsRetentionHelper.daysRemaining(feb15, expFeb, may1))
+
+        // Clock jump guard: > 7 days jump past last trusted timestamp flags suspicious
+        assertTrue(SmsRetentionHelper.isClockForwardJumpSuspicious(jan31 + 10L * 86_400_000L, jan31))
+        assertTrue(!SmsRetentionHelper.isClockForwardJumpSuspicious(jan31 + 2L * 86_400_000L, jan31))
+    }
+
+    @Test
+    fun dualRoleSmsAndAdvanceZeroBalancesAndShopkeeperBalanceWork() {
+        val ts = 1_700_050_000_000L
+
+        // Auto-role detection
+        assertEquals(SmsRole.MERCHANT_TO_CUSTOMER, SmsIntentHelper.detectDefaultRole(PartyType.CUSTOMER, 50000L))
+        assertEquals(SmsRole.CUSTOMER_TO_MERCHANT, SmsIntentHelper.detectDefaultRole(PartyType.CUSTOMER, -20000L))
+        assertEquals(SmsRole.CUSTOMER_TO_MERCHANT, SmsIntentHelper.detectDefaultRole(PartyType.SHOPKEEPER, 0L))
+        assertEquals(SmsRole.CUSTOMER_TO_MERCHANT, SmsIntentHelper.detectDefaultRole(PartyType.LINKED_SHOP, 0L))
+
+        // Merchant -> Customer: Advance deposit & Zero settled
+        val merchantAdv = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.PAYMENT_RECEIPT,
+            lang = AppLanguage.BN,
+            businessName = "বিসমিল্লাহ স্টোর",
+            partyName = "সালমান",
+            amountPaisa = 50000L,
+            currentDuePaisa = 0L,
+            dateMs = ts,
+            role = SmsRole.MERCHANT_TO_CUSTOMER,
+            netSignedBalancePaisa = -20000L
+        )
+        assertTrue(merchantAdv.contains("অগ্রিম জমা"))
+        assertTrue(merchantAdv.contains("৳ ২০০"))
+
+        val merchantSettled = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.DUE_REMINDER,
+            lang = AppLanguage.EN,
+            businessName = "Bismillah Store",
+            partyName = "Salman",
+            amountPaisa = 0L,
+            currentDuePaisa = 0L,
+            dateMs = ts,
+            role = SmsRole.MERCHANT_TO_CUSTOMER,
+            netSignedBalancePaisa = 0L
+        )
+        assertTrue(merchantSettled.contains("All accounts settled"))
+
+        // Customer -> Merchant: all 4 templates include customer sender identity & phone
+        val custPayBn = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.PAYMENT_RECEIPT,
+            lang = AppLanguage.BN,
+            businessName = "আমার দোকান",
+            partyName = "করিম স্টোর",
+            amountPaisa = 50000L,
+            currentDuePaisa = 0L,
+            dateMs = ts,
+            role = SmsRole.CUSTOMER_TO_MERCHANT,
+            customerSenderName = "মাহমুদ",
+            customerSenderPhone = "01711000999",
+            netSignedBalancePaisa = -30000L // customer owes shop 300
+        )
+        assertTrue(custPayBn.contains("মাহমুদ • 01711000999"))
+        assertTrue(custPayBn.contains("পরিশোধ করেছি"))
+        assertTrue(custPayBn.contains("৳ ৩০০"))
+
+        val custNoticeEn = SmsIntentHelper.buildMessage(
+            templateType = SmsTemplateType.CUSTOMER_NOTICE,
+            lang = AppLanguage.EN,
+            businessName = "Personal",
+            partyName = "Karim Store",
+            amountPaisa = 40000L,
+            currentDuePaisa = 0L,
+            dateMs = ts,
+            role = SmsRole.CUSTOMER_TO_MERCHANT,
+            customerSenderName = "Mahmud",
+            customerSenderPhone = "01711000999",
+            netSignedBalancePaisa = 10000L // shop holds customer's 100 advance
+        )
+        assertTrue(custNoticeEn.contains("Mahmud • 01711000999"))
+        assertTrue(custNoticeEn.contains("advance balance of ৳ 100"))
+
+        // Manual SHOPKEEPER balance calculation
+        val shopkeeper = PartyEntity(
+            id = "sk_1",
+            ownerUid = "u_cust",
+            businessId = "b_personal",
+            name = "পাড়ার মুদি দোকান",
+            partyType = PartyType.SHOPKEEPER.name,
+            createdAtMs = ts,
+            updatedAtMs = ts
+        )
+        val skTxs = listOf(
+            LedgerTransactionEntity("t1", "u_cust", "b_personal", "sk_1", LedgerTxType.PURCHASE.name, 80000L, 20000L, 60000L, ts, createdAtMs = ts, updatedAtMs = ts),
+            LedgerTransactionEntity("t2", "u_cust", "b_personal", "sk_1", LedgerTxType.SUPPLIER_PAYMENT.name, 25000L, 25000L, 0L, ts, createdAtMs = ts, updatedAtMs = ts)
+        )
+        val skSummary = BalanceCalculator.calculatePartyBalances("u_cust", "b_personal", listOf(shopkeeper), skTxs, emptyList())
+        assertEquals(35000L, skSummary.first().payablePaisa)
+        assertEquals(0L, skSummary.first().receivablePaisa)
     }
 }

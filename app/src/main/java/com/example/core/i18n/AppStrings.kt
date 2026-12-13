@@ -162,7 +162,29 @@ data class AppStrings(
     val saveAndSendSms: String,
     val exportHistoryTitle: String,
     val exportHistoryPdf: String,
-    val exportHistoryText: String
+    val exportHistoryText: String,
+    val roleAll: String,
+    val roleMerchant: String,
+    val roleCustomer: String,
+    val shopkeepers: String,
+    val shopsAndShopkeepersTab: String,
+    val pickFromContacts: String,
+    val contactsPermissionTitle: String,
+    val contactsPermissionRationale: String,
+    val grantContactsPermission: String,
+    val openAppSettings: String,
+    val searchContactsHint: String,
+    val noContactsFound: String,
+    val smsRoleMerchant: String,
+    val smsRoleCustomer: String,
+    val personalProfileTitle: String,
+    val personalPhoneHint: String,
+    val smsRetentionAutoNote: String,
+    val deleteBusinessBtn: String,
+    val deleteLastBusinessGuard: String,
+    val archiveLabel: String,
+    val unarchiveLabel: String,
+    val inboxArchivedTab: String
 )
 
 val BengaliStrings = AppStrings(
@@ -313,7 +335,29 @@ val BengaliStrings = AppStrings(
     saveAndSendSms = "সংরক্ষণ ও SMS পাঠান",
     exportHistoryTitle = "হিস্ট্রি ও SMS এক্সপোর্ট",
     exportHistoryPdf = "PDF রিপোর্ট (শেয়ার / প্রিন্ট)",
-    exportHistoryText = "টেক্সট রিপোর্ট শেয়ার করুন"
+    exportHistoryText = "টেক্সট রিপোর্ট শেয়ার করুন",
+    roleAll = "সব রোল",
+    roleMerchant = "দোকানদার",
+    roleCustomer = "ক্রেতা",
+    shopkeepers = "দোকানদার",
+    shopsAndShopkeepersTab = "দোকান / দোকানদার",
+    pickFromContacts = "কন্টাক্ট থেকে বাছুন",
+    contactsPermissionTitle = "কন্টাক্ট দেখার অনুমতি",
+    contactsPermissionRationale = "ফোনে সেভ করা নাম ও মোবাইল নম্বর থেকে দ্রুত কাস্টমার, সাপ্লায়ার বা দোকানদার বাছাই করতে কন্টাক্ট অনুমতি দিন।",
+    grantContactsPermission = "কন্টাক্ট অনুমতি দিন",
+    openAppSettings = "অ্যাপ সেটিংস খুলুন",
+    searchContactsHint = "নাম বা মোবাইল নম্বর খুঁজুন...",
+    noContactsFound = "মোবাইল নম্বরসহ কোনো কন্টাক্ট পাওয়া যায়নি।",
+    smsRoleMerchant = "দোকানদার হিসেবে",
+    smsRoleCustomer = "ক্রেতা হিসেবে",
+    personalProfileTitle = "ব্যক্তিগত তথ্য (ক্রেতা পরিচয়)",
+    personalPhoneHint = "ক্রেতা হিসেবে দোকানদারকে SMS বা অনুরোধ পাঠালে আপনার এই নম্বর দেখাবে",
+    smsRetentionAutoNote = "পাঠানো প্রতিটি SMS নিজ নিজ তারিখ থেকে ৩ মাস পর স্বয়ংক্রিয়ভাবে মুছে যাবে; ম্যানুয়ালি মোছা যায় না।",
+    deleteBusinessBtn = "এই ব্যবসা / দোকান মুছুন",
+    deleteLastBusinessGuard = "সর্বশেষ ব্যবসা/দোকান মুছে ফেলা যাবে না।",
+    archiveLabel = "আর্কাইভ করুন",
+    unarchiveLabel = "আর্কাইভ থেকে তুলুন",
+    inboxArchivedTab = "আর্কাইভকৃত"
 )
 
 val EnglishStrings = AppStrings(
@@ -464,7 +508,29 @@ val EnglishStrings = AppStrings(
     saveAndSendSms = "Save & Send SMS",
     exportHistoryTitle = "Export History & SMS",
     exportHistoryPdf = "PDF Report (Share / Print)",
-    exportHistoryText = "Share Text Report"
+    exportHistoryText = "Share Text Report",
+    roleAll = "All Roles",
+    roleMerchant = "Merchant",
+    roleCustomer = "Customer",
+    shopkeepers = "Shopkeeper",
+    shopsAndShopkeepersTab = "Shops",
+    pickFromContacts = "Pick from Contacts",
+    contactsPermissionTitle = "Contacts Permission",
+    contactsPermissionRationale = "Allow Contacts access to quickly select phone numbers for customers, suppliers, or shopkeepers.",
+    grantContactsPermission = "Allow Contacts",
+    openAppSettings = "Open App Settings",
+    searchContactsHint = "Search contacts by name or number...",
+    noContactsFound = "No contacts with phone numbers found.",
+    smsRoleMerchant = "As Merchant",
+    smsRoleCustomer = "As Customer",
+    personalProfileTitle = "Personal Profile (Customer ID)",
+    personalPhoneHint = "Shown to shopkeepers when messaging or requesting as a customer",
+    smsRetentionAutoNote = "Sent SMS records expire automatically 3 months after sending; manual deletion is disabled.",
+    deleteBusinessBtn = "Delete This Business",
+    deleteLastBusinessGuard = "Cannot delete your last remaining business.",
+    archiveLabel = "Archive",
+    unarchiveLabel = "Unarchive",
+    inboxArchivedTab = "Archived"
 )
 
 val LocalStrings = staticCompositionLocalOf { BengaliStrings }

@@ -20,7 +20,8 @@ enum class SyncStatus {
 enum class PartyType {
     CUSTOMER,
     SUPPLIER,
-    LINKED_SHOP;
+    LINKED_SHOP,
+    SHOPKEEPER;
 
     companion object {
         fun safeParse(raw: String?): PartyType =
@@ -281,6 +282,8 @@ data class SmsLogEntity(
     val relatedAmountPaisa: Long = 0L,
     val balanceDuePaisa: Long = 0L,
     val sentAtEpochMs: Long,
+    val expiresAtEpochMs: Long = 0L,
+    val senderRole: String = "MERCHANT_TO_CUSTOMER",
     val syncStatus: String = SyncStatus.PENDING_CREATE.name,
     val createdAtMs: Long
 )

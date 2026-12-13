@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,17 +30,20 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -88,6 +93,8 @@ import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
 import com.example.util.PdfStatementGenerator
 import com.example.util.SmsIntentHelper
+import com.example.util.SmsRetentionHelper
+import com.example.util.SmsRole
 import com.example.util.SmsTemplateType
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,7 +106,8 @@ fun HistoryScreen(
     state: HisabUiState,
     onOpenSettings: () -> Unit,
     onOpenPartyLedger: (String) -> Unit,
-    onOpenSmsPreview: (partyId: String, templateType: String, amountPaisa: Long) -> Unit
+    onOpenSmsPreview: (partyId: String, templateType: String, amountPaisa: Long) -> Unit,
+    onDeleteLedgerTx: ((txUuid: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -114,6 +122,7 @@ fun HistoryScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
     var selectedSmsItem by remember { mutableStateOf<HistoryTimelineItem.SmsLogItem?>(null) }
+    var deletingLedgerItem by remember { mutableStateOf<HistoryTimelineItem.LedgerTxItem?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val activeBizId = state.activeBusiness?.id ?: ""
@@ -253,7 +262,9 @@ fun HistoryScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("history_timeline_list"),
             contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -363,6 +374,34 @@ fun HistoryScreen(
                 }
             }
 
+            if (selectedCategory == HistoryCategory.SMS || selectedCategory == HistoryCategory.ALL) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = strings.smsRetentionAutoNote,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             if (actionFeedback != null) {
                 item {
                     Surface(
@@ -452,7 +491,8 @@ fun HistoryScreen(
                                     timeText = formatTimeOnly(item.timestampMs, lang),
                                     syncStatus = item.syncStatus,
                                     enabled = item.partyId != null,
-                                    onClick = { item.partyId?.let(onOpenPartyLedger) }
+                                    onClick = { item.partyId?.let(onOpenPartyLedger) },
+                                    onDelete = onDeleteLedgerTx?.let { { deletingLedgerItem = item } }
                                 )
                             }
                             is HistoryTimelineItem.SharedTxItem -> {
@@ -464,7 +504,8 @@ fun HistoryScreen(
                                     timeText = formatTimeOnly(item.timestampMs, lang),
                                     syncStatus = item.syncStatus,
                                     enabled = item.partyId != null,
-                                    onClick = { item.partyId?.let(onOpenPartyLedger) }
+                                    onClick = { item.partyId?.let(onOpenPartyLedger) },
+                                    onDelete = null
                                 )
                             }
                             is HistoryTimelineItem.StockMovementItem -> {
@@ -533,6 +574,35 @@ fun HistoryScreen(
                 } else {
                     SmsIntentHelper.openSmsComposer(context, smsItem.entity.phoneNumber, smsItem.entity.messageBody)
                 }
+            }
+        )
+    }
+
+    deletingLedgerItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deletingLedgerItem = null },
+            title = { Text(strings.delete) },
+            text = {
+                Text(
+                    if (lang == AppLanguage.BN)
+                        "\"${item.title}\" লেনদেনটি (${MoneyFormatter.formatPaisa(item.entity.amountPaisa, lang)}) স্থায়ীভাবে মুছে ফেলতে চান?"
+                    else
+                        "Delete \"${item.title}\" (${MoneyFormatter.formatPaisa(item.entity.amountPaisa, lang)})?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        val uuid = item.entity.uuid
+                        deletingLedgerItem = null
+                        onDeleteLedgerTx?.invoke(uuid)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_history_tx")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { deletingLedgerItem = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -653,9 +723,20 @@ private fun VerbatimSmsCard(
     lang: AppLanguage,
     onClick: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val sms = item.entity
     val isSynced = SyncStatus.safeParse(sms.syncStatus) == SyncStatus.SYNCED
+    val senderRole = SmsRole.safeParse(sms.senderRole)
+    val nowMs = remember { System.currentTimeMillis() }
+    val expiryMs = remember(sms.sentAtEpochMs, sms.expiresAtEpochMs) {
+        SmsRetentionHelper.resolveExpiryEpochMs(sms.sentAtEpochMs, sms.expiresAtEpochMs)
+    }
+    val daysLeft = remember(sms.sentAtEpochMs, sms.expiresAtEpochMs, nowMs) {
+        SmsRetentionHelper.daysRemaining(sms.sentAtEpochMs, sms.expiresAtEpochMs, nowMs)
+    }
+    val isExpiringSoon = daysLeft <= SmsRetentionHelper.WARNING_DAYS_THRESHOLD
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
@@ -723,6 +804,50 @@ private fun VerbatimSmsCard(
                 }
             }
 
+            // Role + Per-record 3-month retention countdown pill
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = if (senderRole == SmsRole.CUSTOMER_TO_MERCHANT) {
+                        hisabColors.pendingContainer
+                    } else {
+                        hisabColors.receivableContainer
+                    },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (senderRole == SmsRole.CUSTOMER_TO_MERCHANT) strings.roleCustomer else strings.roleMerchant,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (senderRole == SmsRole.CUSTOMER_TO_MERCHANT) {
+                            hisabColors.onPendingContainer
+                        } else {
+                            hisabColors.onReceivableContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    color = if (isExpiringSoon) hisabColors.pendingContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.testTag("sms_retention_badge_${sms.id}")
+                ) {
+                    Text(
+                        text = if (lang == AppLanguage.BN) {
+                            "বাকি ${formatCount(daysLeft, lang)} দিন • ${MoneyFormatter.formatDate(expiryMs, lang)}"
+                        } else {
+                            "$daysLeft days left • ${MoneyFormatter.formatDate(expiryMs, lang)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isExpiringSoon) hisabColors.onPendingContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
             // Verbatim message box showing exact sent text
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -749,8 +874,10 @@ private fun TimelineTransactionCard(
     timeText: String,
     syncStatus: String,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
+    val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val isSynced = SyncStatus.safeParse(syncStatus) == SyncStatus.SYNCED
     Card(
@@ -797,18 +924,29 @@ private fun TimelineTransactionCard(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = amountText,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isPositive) hisabColors.receivable else hisabColors.payable
-                )
-                Icon(
-                    imageVector = if (isSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
-                    contentDescription = null,
-                    tint = if (isSynced) hisabColors.receivable else hisabColors.pending,
-                    modifier = Modifier.size(14.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = amountText,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isPositive) hisabColors.receivable else hisabColors.payable
+                    )
+                    Icon(
+                        imageVector = if (isSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                        contentDescription = null,
+                        tint = if (isSynced) hisabColors.receivable else hisabColors.pending,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = strings.delete,
+                            tint = hisabColors.payable
+                        )
+                    }
+                }
             }
         }
     }
@@ -926,6 +1064,12 @@ private fun SmsDetailDialog(
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val isSynced = SyncStatus.safeParse(sms.syncStatus) == SyncStatus.SYNCED
+    val expiryMs = remember(sms.sentAtEpochMs, sms.expiresAtEpochMs) {
+        SmsRetentionHelper.resolveExpiryEpochMs(sms.sentAtEpochMs, sms.expiresAtEpochMs)
+    }
+    val daysLeft = remember(sms.sentAtEpochMs, sms.expiresAtEpochMs) {
+        SmsRetentionHelper.daysRemaining(sms.sentAtEpochMs, sms.expiresAtEpochMs, System.currentTimeMillis())
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -939,6 +1083,20 @@ private fun SmsDetailDialog(
                 Text(
                     text = "${MoneyFormatter.formatDateTime(sms.sentAtEpochMs, lang)} • ${templateLabel(sms.templateType, lang)}",
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (lang == AppLanguage.BN) {
+                        "স্বয়ংক্রিয়ভাবে মুছে যাবে: ${MoneyFormatter.formatDate(expiryMs, lang)} (বাকি ${formatCount(daysLeft, lang)} দিন)"
+                    } else {
+                        "Auto-deletes on: ${MoneyFormatter.formatDate(expiryMs, lang)} ($daysLeft days left)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = strings.smsRetentionAutoNote,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(

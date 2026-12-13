@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,9 +23,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,9 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,14 +60,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
+import com.example.core.i18n.MoneyFormatter
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyType
 import com.example.data.remote.ShopDirectoryEntry
+import com.example.data.repository.PartyDeleteStats
+import com.example.ui.components.ContactPickerDialog
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
 import com.example.ui.viewmodel.HisabUiState
+import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PartyFormScreen(
     state: HisabUiState,
@@ -69,7 +81,9 @@ fun PartyFormScreen(
     onSaveParty: (id: String?, name: String, phone: String?, address: String?, note: String?, type: PartyType) -> Unit,
     onSearchShop: (String) -> Unit,
     onLinkShop: (ShopDirectoryEntry) -> Unit,
-    onOpenQrScanner: () -> Unit
+    onOpenQrScanner: () -> Unit,
+    onGetDeleteStats: (suspend (partyId: String) -> PartyDeleteStats)? = null,
+    onDeleteParty: ((partyId: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -87,6 +101,16 @@ fun PartyFormScreen(
     var note by remember(existingParty) { mutableStateOf(existingParty?.note ?: "") }
     var shopSearchQuery by remember { mutableStateOf("") }
 
+    var showContactPicker by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteStats by remember { mutableStateOf<PartyDeleteStats?>(null) }
+
+    LaunchedEffect(showDeleteDialog, existingParty?.id) {
+        if (showDeleteDialog && existingParty != null && onGetDeleteStats != null) {
+            deleteStats = onGetDeleteStats(existingParty.id)
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -94,8 +118,13 @@ fun PartyFormScreen(
                 windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Text(
-                        if (selectedType == PartyType.LINKED_SHOP) strings.linkShopByPhoneOrQr
-                        else strings.addCustomerSupplier
+                        when {
+                            existingParty != null -> strings.edit
+                            selectedType == PartyType.LINKED_SHOP -> strings.linkShopByPhoneOrQr
+                            selectedType == PartyType.SHOPKEEPER ->
+                                if (lang == AppLanguage.BN) "নতুন দোকানদার যোগ" else "Add Shopkeeper"
+                            else -> strings.addCustomerSupplier
+                        }
                     )
                 },
                 navigationIcon = {
@@ -117,24 +146,52 @@ fun PartyFormScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (existingParty == null) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = selectedType == PartyType.CUSTOMER,
                         onClick = { selectedType = PartyType.CUSTOMER },
-                        label = { Text(strings.customers) }
+                        label = { Text(strings.customers) },
+                        modifier = Modifier.testTag("chip_party_customer")
                     )
                     FilterChip(
                         selected = selectedType == PartyType.SUPPLIER,
                         onClick = { selectedType = PartyType.SUPPLIER },
-                        label = { Text(strings.suppliers) }
+                        label = { Text(strings.suppliers) },
+                        modifier = Modifier.testTag("chip_party_supplier")
+                    )
+                    FilterChip(
+                        selected = selectedType == PartyType.SHOPKEEPER,
+                        onClick = { selectedType = PartyType.SHOPKEEPER },
+                        label = { Text(strings.shopkeepers) },
+                        modifier = Modifier.testTag("chip_party_shopkeeper")
                     )
                     FilterChip(
                         selected = selectedType == PartyType.LINKED_SHOP,
                         onClick = { selectedType = PartyType.LINKED_SHOP },
-                        label = { Text(strings.linkedShops) }
+                        label = { Text(strings.linkedShops) },
+                        modifier = Modifier.testTag("chip_party_linked_shop")
+                    )
+                }
+            }
+
+            if (selectedType == PartyType.SHOPKEEPER) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (lang == AppLanguage.BN)
+                            "দোকানদারের নিজের অ্যাপ না থাকলেও তাঁর নাম ও নম্বর সেভ করে নিজের খাতায় হিসাব রাখুন এবং সরাসরি SMS পাঠান।"
+                        else
+                            "Save any shopkeeper by name & phone to track your dues and send customer SMS even if they do not use the app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }
@@ -144,6 +201,14 @@ fun PartyFormScreen(
                     value = shopSearchQuery,
                     onValueChange = { shopSearchQuery = it },
                     label = { Text(strings.shopSearchPlaceholder) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showContactPicker = true },
+                            modifier = Modifier.testTag("btn_pick_contact_shop_search")
+                        ) {
+                            Icon(Icons.Rounded.Contacts, contentDescription = strings.pickFromContacts)
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Search
@@ -240,6 +305,19 @@ fun PartyFormScreen(
                     }
                 }
             } else {
+                OutlinedButton(
+                    onClick = { showContactPicker = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("btn_pick_contact_party")
+                ) {
+                    Icon(Icons.Rounded.Contacts, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.pickFromContacts)
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -259,6 +337,14 @@ fun PartyFormScreen(
                     value = phone,
                     onValueChange = { phone = it },
                     label = { Text(strings.phoneLabel) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showContactPicker = true },
+                            modifier = Modifier.testTag("btn_pick_contact_phone_icon")
+                        ) {
+                            Icon(Icons.Rounded.Contacts, contentDescription = strings.pickFromContacts)
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next
@@ -317,8 +403,91 @@ fun PartyFormScreen(
                 ) {
                     Text(strings.save)
                 }
+
+                if (existingParty != null && onDeleteParty != null) {
+                    OutlinedButton(
+                        onClick = { showDeleteDialog = true },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = hisabColors.payable),
+                        border = BorderStroke(1.dp, hisabColors.payable.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("btn_delete_party_form")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.delete)
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showContactPicker) {
+        ContactPickerDialog(
+            onDismiss = { showContactPicker = false },
+            onSelectContact = { pickedName, pickedPhone ->
+                if (selectedType == PartyType.LINKED_SHOP && existingParty == null) {
+                    shopSearchQuery = pickedPhone
+                } else {
+                    phone = pickedPhone
+                    if (name.isBlank()) {
+                        name = pickedName
+                    }
+                }
+                showContactPicker = false
+            }
+        )
+    }
+
+    if (showDeleteDialog && existingParty != null && onDeleteParty != null) {
+        val stats = deleteStats
+        val warningText = if (lang == AppLanguage.BN) {
+            buildString {
+                append("\"${existingParty.name}\" মুছে ফেললে এই পার্টির")
+                if (stats != null && stats.privateTxCount > 0) {
+                    append(" ${stats.privateTxCount}টি ব্যক্তিগত হিসাব (নিট ব্যালেন্স ${MoneyFormatter.formatPaisa(abs(stats.netSignedPaisa), lang)}) স্থায়ীভাবে মুছে যাবে।")
+                } else {
+                    append(" ব্যক্তিগত হিসাবও মুছে যাবে।")
+                }
+                if (stats?.hasLinkedSharedTxs == true) {
+                    append(" দুই পক্ষের অনুমোদিত শেয়ার্ড ইতিহাস নিরাপদ থাকবে।")
+                }
+                append(" পাঠানো SMS হিস্ট্রি মোছা হবে না এবং ৩ মাস পর্যন্ত সংরক্ষিত থাকবে।")
+            }
+        } else {
+            buildString {
+                append("Deleting \"${existingParty.name}\" will permanently remove")
+                if (stats != null && stats.privateTxCount > 0) {
+                    append(" ${stats.privateTxCount} private entries (net balance ${MoneyFormatter.formatPaisa(abs(stats.netSignedPaisa), lang)}).")
+                } else {
+                    append(" its private ledger entries.")
+                }
+                if (stats?.hasLinkedSharedTxs == true) {
+                    append(" Verified two-party shared entries remain preserved.")
+                }
+                append(" Sent SMS history is never manually deleted and stays for 3 months.")
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("${strings.delete}: ${existingParty.name}") },
+            text = { Text(warningText) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        showDeleteDialog = false
+                        onDeleteParty(existingParty.id)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_party_form")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteDialog = false }) { Text(strings.cancel) }
+            }
+        )
     }
 }

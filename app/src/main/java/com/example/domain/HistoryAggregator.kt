@@ -7,6 +7,7 @@ import com.example.data.local.LedgerTransactionEntity
 import com.example.data.local.LedgerTxType
 import com.example.data.local.MovementType
 import com.example.data.local.PartyEntity
+import com.example.data.local.PartyType
 import com.example.data.local.ProductEntity
 import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SharedTxDirection
@@ -183,7 +184,8 @@ object HistoryAggregator {
                 val parsedType = LedgerTxType.safeParse(tx.txType)
                 val party = tx.partyId?.let { partyById[it] }
                 val partyName = party?.name
-                val typeLabel = ledgerTypeLabel(parsedType, lang)
+                val partyType = party?.let { PartyType.safeParse(it.partyType) }
+                val typeLabel = ledgerTypeLabel(parsedType, lang, partyType)
                 val title = if (!partyName.isNullOrBlank()) "$typeLabel • $partyName" else typeLabel
                 val subParts = buildList {
                     if (!tx.productSummary.isNullOrBlank()) add(tx.productSummary)
@@ -308,6 +310,7 @@ object HistoryAggregator {
                         sms.phoneNumber,
                         sms.templateType,
                         sms.deliveryChannel,
+                        sms.senderRole,
                         sms.messageBody
                     ).joinToString(" ").lowercase(),
                     entity = sms
@@ -446,14 +449,31 @@ object HistoryAggregator {
         )
     }
 
-    private fun ledgerTypeLabel(type: LedgerTxType, lang: AppLanguage): String = when (type) {
-        LedgerTxType.CREDIT_SALE -> if (lang == AppLanguage.BN) "বাকিতে বিক্রি" else "Credit Sale"
-        LedgerTxType.CASH_SALE -> if (lang == AppLanguage.BN) "নগদ বিক্রি" else "Cash Sale"
-        LedgerTxType.CASH_RECEIVED -> if (lang == AppLanguage.BN) "টাকা গ্রহণ" else "Cash Received"
-        LedgerTxType.SUPPLIER_PAYMENT -> if (lang == AppLanguage.BN) "সাপ্লায়ারকে দেওয়া" else "Supplier Payment"
-        LedgerTxType.PURCHASE -> if (lang == AppLanguage.BN) "পণ্য কেনা" else "Purchase"
-        LedgerTxType.OTHER_INCOME -> if (lang == AppLanguage.BN) "অন্যান্য আয়" else "Other Income"
-        LedgerTxType.OTHER_EXPENSE -> if (lang == AppLanguage.BN) "অন্যান্য ব্যয়" else "Other Expense"
+    private fun ledgerTypeLabel(
+        type: LedgerTxType,
+        lang: AppLanguage,
+        partyType: PartyType? = null
+    ): String {
+        val isShop = partyType == PartyType.SHOPKEEPER || partyType == PartyType.LINKED_SHOP
+        return when (type) {
+            LedgerTxType.CREDIT_SALE -> if (lang == AppLanguage.BN) "বাকিতে বিক্রি" else "Credit Sale"
+            LedgerTxType.CASH_SALE -> if (lang == AppLanguage.BN) "নগদ বিক্রি" else "Cash Sale"
+            LedgerTxType.CASH_RECEIVED -> if (lang == AppLanguage.BN) "টাকা গ্রহণ" else "Cash Received"
+            LedgerTxType.SUPPLIER_PAYMENT ->
+                if (isShop) {
+                    if (lang == AppLanguage.BN) "দোকানদারকে পরিশোধ" else "Paid to Shop"
+                } else {
+                    if (lang == AppLanguage.BN) "সাপ্লায়ারকে দেওয়া" else "Supplier Payment"
+                }
+            LedgerTxType.PURCHASE ->
+                if (isShop) {
+                    if (lang == AppLanguage.BN) "দোকান থেকে বাকি" else "Shop Credit Purchase"
+                } else {
+                    if (lang == AppLanguage.BN) "পণ্য কেনা" else "Purchase"
+                }
+            LedgerTxType.OTHER_INCOME -> if (lang == AppLanguage.BN) "অন্যান্য আয়" else "Other Income"
+            LedgerTxType.OTHER_EXPENSE -> if (lang == AppLanguage.BN) "অন্যান্য ব্যয়" else "Other Expense"
+        }
     }
 
     private fun sharedStatusLabel(status: SharedTxStatus, lang: AppLanguage): String = when (status) {

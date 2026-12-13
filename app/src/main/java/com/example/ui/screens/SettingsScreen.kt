@@ -26,8 +26,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.MoneyFormatter
+import com.example.ui.components.ContactPickerDialog
 import com.example.ui.components.ScrollableDialogColumn
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.LocalHisabColors
@@ -88,7 +92,9 @@ fun SettingsScreen(
     onRestoreJson: (String) -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    onSavePersonalPhone: (String?) -> Unit = {},
+    onDeleteBusiness: ((businessId: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
@@ -103,8 +109,13 @@ fun SettingsScreen(
     var bizPhone by remember(biz?.id, biz?.phone) { mutableStateOf(biz?.phone ?: "") }
     var bizAddress by remember(biz?.id, biz?.address) { mutableStateOf(biz?.address ?: "") }
     var discoverable by remember(biz?.id, biz?.discoverable) { mutableStateOf(biz?.discoverable ?: false) }
+    var personalPhoneInput by remember(state.preferences.personalPhone) {
+        mutableStateOf(state.preferences.personalPhone ?: "")
+    }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var showContactPickerForPersonal by remember { mutableStateOf(false) }
+    var showDeleteBusinessDialog by remember { mutableStateOf(false) }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
     var showDeleteStep1 by remember { mutableStateOf(false) }
     var showDeleteStep2 by remember { mutableStateOf(false) }
@@ -175,6 +186,66 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.signOut)
+                    }
+                }
+            }
+        }
+
+        // Personal Profile Card (Customer Phone Identity)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, hisabColors.cardBorder),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.personalProfileTitle, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = strings.personalPhoneHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = personalPhoneInput,
+                        onValueChange = { personalPhoneInput = it },
+                        label = { Text(strings.phoneLabel) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showContactPickerForPersonal = true },
+                                modifier = Modifier.testTag("btn_pick_contact_personal_phone")
+                            ) {
+                                Icon(Icons.Rounded.Contacts, contentDescription = strings.pickFromContacts)
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewOnFocus()
+                            .testTag("settings_personal_phone_input")
+                    )
+                    Button(
+                        onClick = { onSavePersonalPhone(personalPhoneInput.ifBlank { null }) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("btn_save_personal_phone")
+                    ) {
+                        Text(strings.save)
                     }
                 }
             }
@@ -322,6 +393,34 @@ fun SettingsScreen(
                                 .testTag("btn_save_business_settings")
                         ) {
                             Text(strings.save)
+                        }
+                        if (onDeleteBusiness != null) {
+                            val canDeleteBiz = state.businesses.size > 1
+                            OutlinedButton(
+                                onClick = { showDeleteBusinessDialog = true },
+                                enabled = canDeleteBiz,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = hisabColors.payable),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (canDeleteBiz) hisabColors.payable.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("btn_delete_business")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.deleteBusinessBtn)
+                            }
+                            if (!canDeleteBiz) {
+                                Text(
+                                    text = strings.deleteLastBusinessGuard,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -480,6 +579,44 @@ fun SettingsScreen(
             onSavePin = { pin ->
                 showPinDialog = false
                 onSetPin(pin)
+            }
+        )
+    }
+
+    if (showContactPickerForPersonal) {
+        ContactPickerDialog(
+            onDismiss = { showContactPickerForPersonal = false },
+            onSelectContact = { _, pickedPhone ->
+                personalPhoneInput = pickedPhone
+                showContactPickerForPersonal = false
+            }
+        )
+    }
+
+    if (showDeleteBusinessDialog && biz != null && onDeleteBusiness != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteBusinessDialog = false },
+            title = { Text("${strings.delete}: ${biz.name}") },
+            text = {
+                Text(
+                    if (lang == AppLanguage.BN)
+                        "\"${biz.name}\" ব্যবসাটি মুছে ফেললে এর সব কাস্টমার, সাপ্লায়ার, ব্যক্তিগত লেনদেন, পণ্য ও দোকান ডিরেক্টরি মুছে যাবে। পাঠানো SMS হিস্ট্রি মোছা হবে না এবং আপনার অন্য ব্যবসায় সংরক্ষিত থাকবে।"
+                    else
+                        "Deleting \"${biz.name}\" removes its contacts, private ledger transactions, products, and shop directory entry. Sent SMS history is preserved and moved to your remaining business."
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = hisabColors.payable),
+                    onClick = {
+                        showDeleteBusinessDialog = false
+                        onDeleteBusiness(biz.id)
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_business")
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteBusinessDialog = false }) { Text(strings.cancel) }
             }
         )
     }

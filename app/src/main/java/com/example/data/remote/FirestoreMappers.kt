@@ -10,6 +10,7 @@ import com.example.data.local.SharedTransactionEntity
 import com.example.data.local.SmsLogEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
+import com.example.util.SmsRetentionHelper
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FieldValue
@@ -172,7 +173,16 @@ object FirestoreMappers {
         "relatedAmountPaisa" to relatedAmountPaisa,
         "balanceDuePaisa" to balanceDuePaisa,
         "sentAtEpochMs" to sentAtEpochMs,
+        "expiresAtEpochMs" to SmsRetentionHelper.resolveExpiryEpochMs(sentAtEpochMs, expiresAtEpochMs),
+        "senderRole" to senderRole,
         "createdAt" to FieldValue.serverTimestamp()
+    )
+
+    fun SmsLogEntity.toUpdateMap(): Map<String, Any> = mapOf(
+        "businessId" to businessId,
+        "partyId" to (partyId?.takeIf { it.isNotBlank() } ?: FieldValue.delete()),
+        "expiresAtEpochMs" to SmsRetentionHelper.resolveExpiryEpochMs(sentAtEpochMs, expiresAtEpochMs),
+        "senderRole" to senderRole
     )
 
     fun SharedTransactionEntity.toCreateMap(): Map<String, Any> = nonNullMap(
@@ -343,6 +353,7 @@ object FirestoreMappers {
     fun mapSmsLogFromDoc(id: String, data: Map<String, Any?>): SmsLogEntity {
         val created = (data["createdAt"] as? Timestamp)?.toDate()?.time ?: System.currentTimeMillis()
         val sentAt = (data["sentAtEpochMs"] as? Number)?.toLong() ?: created
+        val storedExpiry = (data["expiresAtEpochMs"] as? Number)?.toLong() ?: 0L
         return SmsLogEntity(
             id = id,
             ownerUid = data["ownerUid"] as? String ?: "",
@@ -356,6 +367,8 @@ object FirestoreMappers {
             relatedAmountPaisa = (data["relatedAmountPaisa"] as? Number)?.toLong() ?: 0L,
             balanceDuePaisa = (data["balanceDuePaisa"] as? Number)?.toLong() ?: 0L,
             sentAtEpochMs = sentAt,
+            expiresAtEpochMs = SmsRetentionHelper.resolveExpiryEpochMs(sentAt, storedExpiry),
+            senderRole = data["senderRole"] as? String ?: "MERCHANT_TO_CUSTOMER",
             syncStatus = SyncStatus.SYNCED.name,
             createdAtMs = created
         )

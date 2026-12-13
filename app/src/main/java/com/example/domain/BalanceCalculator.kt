@@ -102,7 +102,8 @@ object BalanceCalculator {
                             party.counterpartyUid != null &&
                             stx.customerUid == party.counterpartyUid
                     }
-                    PartyType.SUPPLIER -> false
+                    PartyType.SUPPLIER,
+                    PartyType.SHOPKEEPER -> false
                 }
             }
 

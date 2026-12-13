@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,39 +59,50 @@ fun ApprovalInboxScreen(
     onDecideRequest: (txUuid: String, accept: Boolean) -> Unit,
     onCancelRequest: (txUuid: String) -> Unit,
     onResolveEdit: (txUuid: String, accept: Boolean) -> Unit,
-    onOpenSmsForPartyId: (partyId: String, lastAmountPaisa: Long) -> Unit
+    onOpenSmsForPartyId: (partyId: String, lastAmountPaisa: Long) -> Unit,
+    onArchiveTx: ((txUuid: String) -> Unit)? = null,
+    onUnarchiveTx: ((txUuid: String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val lang = state.preferences.language
     val uid = state.currentUserId
+    val archivedIds = state.preferences.archivedSharedTxIds
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    val incomingList = remember(state.sharedTransactions, uid) {
+    val incomingList = remember(state.sharedTransactions, uid, archivedIds) {
         state.sharedTransactions.filter {
-            SharedTxStatus.safeParse(it.status) == SharedTxStatus.PENDING_APPROVAL &&
+            it.txUuid !in archivedIds &&
+                SharedTxStatus.safeParse(it.status) == SharedTxStatus.PENDING_APPROVAL &&
                 it.createdByUid != uid
         }
     }
 
-    val outgoingList = remember(state.sharedTransactions, uid) {
+    val outgoingList = remember(state.sharedTransactions, uid, archivedIds) {
         state.sharedTransactions.filter {
-            it.createdByUid == uid &&
+            it.txUuid !in archivedIds &&
+                it.createdByUid == uid &&
                 SharedTxStatus.safeParse(it.status) != SharedTxStatus.EDIT_PENDING
         }
     }
 
-    val editList = remember(state.sharedTransactions) {
+    val editList = remember(state.sharedTransactions, archivedIds) {
         state.sharedTransactions.filter {
-            SharedTxStatus.safeParse(it.status) == SharedTxStatus.EDIT_PENDING
+            it.txUuid !in archivedIds &&
+                SharedTxStatus.safeParse(it.status) == SharedTxStatus.EDIT_PENDING
         }
+    }
+
+    val archivedList = remember(state.sharedTransactions, archivedIds) {
+        state.sharedTransactions.filter { it.txUuid in archivedIds }
     }
 
     val currentList = when (selectedTab) {
         0 -> incomingList
         1 -> outgoingList
-        else -> editList
+        2 -> editList
+        else -> archivedList
     }
 
     Column(
@@ -98,7 +113,9 @@ fun ApprovalInboxScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -118,6 +135,12 @@ fun ApprovalInboxScreen(
                 onClick = { selectedTab = 2 },
                 label = { Text("${strings.inboxEdits} (${editList.size})") },
                 modifier = Modifier.testTag("inbox_tab_edits")
+            )
+            FilterChip(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                label = { Text("${strings.inboxArchivedTab} (${archivedList.size})") },
+                modifier = Modifier.testTag("inbox_tab_archived")
             )
         }
 
@@ -161,9 +184,12 @@ fun ApprovalInboxScreen(
                         stx = stx,
                         currentUid = uid,
                         lang = lang,
+                        isArchived = stx.txUuid in archivedIds,
                         onDecide = { accept -> onDecideRequest(stx.txUuid, accept) },
                         onCancel = { onCancelRequest(stx.txUuid) },
                         onResolveEdit = { accept -> onResolveEdit(stx.txUuid, accept) },
+                        onArchive = onArchiveTx?.let { { it(stx.txUuid) } },
+                        onUnarchive = onUnarchiveTx?.let { { it(stx.txUuid) } },
                         onSendSms = linkedParty?.let { party ->
                             { onOpenSmsForPartyId(party.id, stx.amountPaisa) }
                         }
@@ -179,20 +205,30 @@ private fun SharedTxInboxCard(
     stx: SharedTransactionEntity,
     currentUid: String,
     lang: AppLanguage,
+    isArchived: Boolean,
     onDecide: (Boolean) -> Unit,
     onCancel: () -> Unit,
     onResolveEdit: (Boolean) -> Unit,
+    onArchive: (() -> Unit)?,
+    onUnarchive: (() -> Unit)?,
     onSendSms: (() -> Unit)?
 ) {
     val strings = LocalStrings.current
     val hisabColors = LocalHisabColors.current
     val status = SharedTxStatus.safeParse(stx.status)
     val direction = SharedTxDirection.safeParse(stx.entryDirection)
+    val isMerchant = stx.merchantUid == currentUid
 
-    val counterpartyLabel = if (stx.merchantUid == currentUid) {
+    val counterpartyLabel = if (isMerchant) {
         "${stx.customerName}${stx.customerPhone?.let { " ($it)" } ?: ""}"
     } else {
         stx.merchantName
+    }
+
+    val roleBadgeLabel = if (isMerchant) {
+        if (lang == AppLanguage.BN) "আপনার দোকান ⇄ ক্রেতা" else "Your Shop ⇄ Customer"
+    } else {
+        if (lang == AppLanguage.BN) "আপনি ক্রেতা ⇄ দোকান" else "You as Customer ⇄ Shop"
     }
 
     val directionLabel = when (direction) {
@@ -225,13 +261,23 @@ private fun SharedTxInboxCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(color = statusBg, shape = RoundedCornerShape(8.dp)) {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(color = statusBg, shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            text = roleBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                 Text(
                     text = MoneyFormatter.formatDateTime(stx.createdAtMs, lang),
@@ -318,8 +364,20 @@ private fun SharedTxInboxCard(
                 }
             }
 
-            // Action Buttons
-            if (status == SharedTxStatus.PENDING_APPROVAL && stx.createdByUid != currentUid) {
+            // Action Buttons (No hard delete on shared_transactions; cancel pending or archive settled/cancelled)
+            if (isArchived && onUnarchive != null) {
+                OutlinedButton(
+                    onClick = onUnarchive,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .testTag("btn_unarchive_${stx.txUuid}")
+                ) {
+                    Icon(Icons.Rounded.Unarchive, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.unarchiveLabel)
+                }
+            } else if (status == SharedTxStatus.PENDING_APPROVAL && stx.createdByUid != currentUid) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -398,6 +456,18 @@ private fun SharedTxInboxCard(
                     ) {
                         Text(strings.accept)
                     }
+                }
+            } else if ((status == SharedTxStatus.CANCELLED || status == SharedTxStatus.REJECTED) && onArchive != null) {
+                OutlinedButton(
+                    onClick = onArchive,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .testTag("btn_archive_${stx.txUuid}")
+                ) {
+                    Icon(Icons.Rounded.Archive, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.archiveLabel)
                 }
             }
         }

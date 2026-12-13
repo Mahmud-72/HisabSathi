@@ -23,6 +23,9 @@ interface BusinessDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(businesses: List<BusinessEntity>)
 
+    @Query("DELETE FROM businesses WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("DELETE FROM businesses WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)
 }
@@ -34,6 +37,9 @@ interface PartyDao {
 
     @Query("SELECT * FROM parties WHERE ownerUid = :uid")
     suspend fun getParties(uid: String): List<PartyEntity>
+
+    @Query("SELECT * FROM parties WHERE businessId = :businessId")
+    suspend fun getByBusinessId(businessId: String): List<PartyEntity>
 
     @Query("SELECT * FROM parties WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): PartyEntity?
@@ -47,6 +53,9 @@ interface PartyDao {
     @Query("DELETE FROM parties WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("DELETE FROM parties WHERE businessId = :businessId")
+    suspend fun deleteByBusinessId(businessId: String)
+
     @Query("DELETE FROM parties WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)
 }
@@ -59,6 +68,12 @@ interface LedgerTxDao {
     @Query("SELECT * FROM ledger_transactions WHERE ownerUid = :uid")
     suspend fun getTransactions(uid: String): List<LedgerTransactionEntity>
 
+    @Query("SELECT * FROM ledger_transactions WHERE partyId = :partyId")
+    suspend fun getByPartyId(partyId: String): List<LedgerTransactionEntity>
+
+    @Query("SELECT * FROM ledger_transactions WHERE businessId = :businessId")
+    suspend fun getByBusinessId(businessId: String): List<LedgerTransactionEntity>
+
     @Query("SELECT * FROM ledger_transactions WHERE uuid = :uuid LIMIT 1")
     suspend fun getByUuid(uuid: String): LedgerTransactionEntity?
 
@@ -70,6 +85,12 @@ interface LedgerTxDao {
 
     @Query("DELETE FROM ledger_transactions WHERE uuid = :uuid")
     suspend fun deleteByUuid(uuid: String)
+
+    @Query("DELETE FROM ledger_transactions WHERE partyId = :partyId")
+    suspend fun deleteByPartyId(partyId: String)
+
+    @Query("DELETE FROM ledger_transactions WHERE businessId = :businessId")
+    suspend fun deleteByBusinessId(businessId: String)
 
     @Query("DELETE FROM ledger_transactions WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)
@@ -104,6 +125,9 @@ interface ProductDao {
     @Query("SELECT * FROM products WHERE ownerUid = :uid")
     suspend fun getProducts(uid: String): List<ProductEntity>
 
+    @Query("SELECT * FROM products WHERE businessId = :businessId")
+    suspend fun getByBusinessId(businessId: String): List<ProductEntity>
+
     @Query("SELECT * FROM products WHERE uuid = :uuid LIMIT 1")
     suspend fun getByUuid(uuid: String): ProductEntity?
 
@@ -116,6 +140,9 @@ interface ProductDao {
     @Query("DELETE FROM products WHERE uuid = :uuid")
     suspend fun deleteByUuid(uuid: String)
 
+    @Query("DELETE FROM products WHERE businessId = :businessId")
+    suspend fun deleteByBusinessId(businessId: String)
+
     @Query("DELETE FROM products WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)
 
@@ -127,6 +154,9 @@ interface ProductDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovements(movements: List<StockMovementEntity>)
+
+    @Query("DELETE FROM stock_movements WHERE businessId = :businessId")
+    suspend fun deleteMovementsByBusinessId(businessId: String)
 
     @Query("DELETE FROM stock_movements WHERE ownerUid = :uid")
     suspend fun deleteMovementsForUser(uid: String)
@@ -161,6 +191,12 @@ interface SyncQueueDao {
     @Query("SELECT * FROM sync_queue WHERE ownerUid = :uid AND entityUuid = :entityUuid AND operation = :operation AND status IN ('QUEUED', 'SYNCING') LIMIT 1")
     suspend fun findActiveOp(uid: String, entityUuid: String, operation: String): SyncQueueEntity?
 
+    @Query("DELETE FROM sync_queue WHERE ownerUid = :uid AND entityUuid = :entityUuid AND operation != 'DELETE' AND status IN ('QUEUED', 'SYNCING', 'FAILED', 'CONFLICT')")
+    suspend fun deleteNonDeleteOpsForEntity(uid: String, entityUuid: String)
+
+    @Query("SELECT entityUuid FROM sync_queue WHERE ownerUid = :uid AND operation = 'DELETE' AND status IN ('QUEUED', 'SYNCING', 'FAILED')")
+    suspend fun getPendingDeleteEntityUuids(uid: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: SyncQueueEntity)
 
@@ -182,6 +218,12 @@ interface SmsLogDao {
     @Query("SELECT * FROM sms_logs WHERE ownerUid = :uid ORDER BY sentAtEpochMs DESC")
     suspend fun getSmsLogs(uid: String): List<SmsLogEntity>
 
+    @Query("SELECT * FROM sms_logs WHERE businessId = :businessId")
+    suspend fun getByBusinessId(businessId: String): List<SmsLogEntity>
+
+    @Query("SELECT * FROM sms_logs WHERE partyId = :partyId")
+    suspend fun getByPartyId(partyId: String): List<SmsLogEntity>
+
     @Query("SELECT * FROM sms_logs WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): SmsLogEntity?
 
@@ -190,6 +232,15 @@ interface SmsLogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(logs: List<SmsLogEntity>)
+
+    @Query("UPDATE sms_logs SET partyId = NULL WHERE partyId = :partyId")
+    suspend fun unlinkParty(partyId: String)
+
+    @Query("UPDATE sms_logs SET businessId = :newBusinessId WHERE businessId = :oldBusinessId")
+    suspend fun reassignBusiness(oldBusinessId: String, newBusinessId: String)
+
+    @Query("DELETE FROM sms_logs WHERE id = :id")
+    suspend fun deleteExpiredById(id: String)
 
     @Query("DELETE FROM sms_logs WHERE ownerUid = :uid")
     suspend fun deleteAllForUser(uid: String)

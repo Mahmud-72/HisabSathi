@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -62,6 +64,7 @@ import com.example.core.i18n.EnglishStrings
 import com.example.core.i18n.LocalStrings
 import com.example.core.security.AppLockManager
 import com.example.core.security.UserPreferences
+import com.example.data.local.LedgerTxType
 import com.example.data.local.PartyType
 import com.example.data.repository.HisabRepository
 import com.example.ui.auth.AppLockScreen
@@ -200,6 +203,10 @@ private fun AuthenticatedShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var denaPaonaTabEvent by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var denaPaonaRequestSeq by remember { mutableIntStateOf(0) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        viewModel.onAppForegroundResume()
+    }
 
     LaunchedEffect(state.errorMessage, state.statusMessage) {
         val msg = state.errorMessage ?: state.statusMessage
@@ -370,7 +377,17 @@ private fun AuthenticatedShell(
                                 onSyncNow = viewModel::syncNow,
                                 onRetrySync = viewModel::retryFailedSyncs,
                                 onResolveConflict = viewModel::resolveConflictAcceptRemote,
-                                onOpenSettings = { navController.navigate(HisabRoute.Settings) }
+                                onOpenSettings = { navController.navigate(HisabRoute.Settings) },
+                                onSelectRoleMode = viewModel::setPreferredRoleMode,
+                                onOpenAddShopkeeper = {
+                                    navController.navigate(HisabRoute.PartyForm(initialType = PartyType.SHOPKEEPER.name))
+                                },
+                                onOpenCustomerPurchase = {
+                                    navController.navigate(HisabRoute.TransactionForm(initialType = LedgerTxType.PURCHASE.name))
+                                },
+                                onOpenCustomerPay = {
+                                    navController.navigate(HisabRoute.TransactionForm(initialType = LedgerTxType.SUPPLIER_PAYMENT.name))
+                                }
                             )
                         }
 
@@ -393,6 +410,8 @@ private fun AuthenticatedShell(
                                 onDecideRequest = viewModel::decideSharedRequest,
                                 onCancelRequest = viewModel::cancelSharedRequest,
                                 onResolveEdit = viewModel::resolveSharedEdit,
+                                onArchiveTx = viewModel::archiveSharedTx,
+                                onUnarchiveTx = viewModel::unarchiveSharedTx,
                                 onOpenSmsForPartyId = { partyId, lastAmt ->
                                     navController.navigate(
                                         HisabRoute.SmsPreview(
@@ -420,6 +439,9 @@ private fun AuthenticatedShell(
                                             lastAmountPaisa = lastAmt
                                         )
                                     )
+                                },
+                                onDeleteLedgerTx = { txUuid ->
+                                    viewModel.deleteLedgerTransaction(txUuid)
                                 }
                             )
                         }
@@ -430,7 +452,10 @@ private fun AuthenticatedShell(
                                 onSaveProduct = { uuid, name, sku, unit, buy, sell, qty, low ->
                                     viewModel.saveProduct(uuid, name, sku, unit, buy, sell, qty, low)
                                 },
-                                onAdjustStock = viewModel::adjustStock
+                                onAdjustStock = viewModel::adjustStock,
+                                onDeleteProduct = { prodUuid ->
+                                    viewModel.deleteProduct(prodUuid)
+                                }
                             )
                         }
 
@@ -443,6 +468,12 @@ private fun AuthenticatedShell(
                                 onSetLanguage = viewModel::setLanguage,
                                 onSaveBusiness = { id, name, phone, address, discoverable ->
                                     viewModel.saveBusiness(id, name, phone, address, discoverable)
+                                },
+                                onSavePersonalPhone = { phone ->
+                                    viewModel.savePersonalPhone(phone)
+                                },
+                                onDeleteBusiness = { bizId ->
+                                    viewModel.deleteBusiness(bizId)
                                 },
                                 onSetPin = viewModel::setPin,
                                 onClearPin = viewModel::clearPin,
@@ -468,6 +499,7 @@ private fun AuthenticatedShell(
                             val args = entry.toRoute<HisabRoute.PartyLedger>()
                             val party = state.parties.firstOrNull { it.id == args.partyId }
                             if (party != null) {
+                                val pt = PartyType.safeParse(party.partyType)
                                 PartyLedgerScreen(
                                     state = state,
                                     party = party,
@@ -476,7 +508,7 @@ private fun AuthenticatedShell(
                                         navController.navigate(
                                             HisabRoute.TransactionForm(
                                                 partyId = party.id,
-                                                initialType = if (PartyType.safeParse(party.partyType) == PartyType.SUPPLIER) {
+                                                initialType = if (pt == PartyType.SUPPLIER || pt == PartyType.SHOPKEEPER) {
                                                     "PURCHASE"
                                                 } else {
                                                     "CREDIT_SALE"
@@ -486,7 +518,7 @@ private fun AuthenticatedShell(
                                         )
                                     },
                                     onOpenSms = { lastAmt ->
-                                        val tpl = if (PartyType.safeParse(party.partyType) == PartyType.LINKED_SHOP) {
+                                        val tpl = if (pt == PartyType.LINKED_SHOP || pt == PartyType.SHOPKEEPER) {
                                             "CUSTOMER_NOTICE"
                                         } else {
                                             "DUE_REMINDER"
@@ -508,7 +540,16 @@ private fun AuthenticatedShell(
                                         )
                                     },
                                     onEditLedgerTx = viewModel::editLedgerTransaction,
-                                    onProposeSharedEdit = viewModel::proposeSharedEdit
+                                    onProposeSharedEdit = viewModel::proposeSharedEdit,
+                                    onGetDeleteStats = viewModel::getPartyDeleteStats,
+                                    onDeleteParty = { pid ->
+                                        viewModel.deletePartyCascade(pid) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onDeleteLedgerTx = { txUuid ->
+                                        viewModel.deleteLedgerTransaction(txUuid)
+                                    }
                                 )
                             } else {
                                 LaunchedEffect(Unit) { navController.popBackStack() }
@@ -552,6 +593,12 @@ private fun AuthenticatedShell(
                                 },
                                 onOpenQrScanner = {
                                     navController.navigate(HisabRoute.QrCode(initialTab = 1))
+                                },
+                                onGetDeleteStats = viewModel::getPartyDeleteStats,
+                                onDeleteParty = { pid ->
+                                    viewModel.deletePartyCascade(pid) {
+                                        navController.popBackStack()
+                                    }
                                 }
                             )
                         }
@@ -591,10 +638,10 @@ private fun AuthenticatedShell(
                                     ) {
                                         if (openSmsAfterSave && !partyId.isNullOrBlank()) {
                                             val tpl = when (txType) {
-                                                com.example.data.local.LedgerTxType.CASH_RECEIVED,
-                                                com.example.data.local.LedgerTxType.SUPPLIER_PAYMENT -> "PAYMENT_RECEIPT"
-                                                com.example.data.local.LedgerTxType.CREDIT_SALE,
-                                                com.example.data.local.LedgerTxType.PURCHASE ->
+                                                LedgerTxType.CASH_RECEIVED,
+                                                LedgerTxType.SUPPLIER_PAYMENT -> "PAYMENT_RECEIPT"
+                                                LedgerTxType.CREDIT_SALE,
+                                                LedgerTxType.PURCHASE ->
                                                     if (paid > 0L) "FULL_STATEMENT" else "DUE_REMINDER"
                                                 else -> "FULL_STATEMENT"
                                             }
@@ -649,7 +696,11 @@ private fun AuthenticatedShell(
                                     party = party,
                                     defaultTemplateRaw = args.defaultTemplate,
                                     lastAmountPaisa = args.lastAmountPaisa,
-                                    onLogSmsSent = { partyId, partyName, phone, tplType, body, channel, amt, due ->
+                                    userDisplayName = user.displayName ?: "",
+                                    onSavePersonalPhone = { phone ->
+                                        viewModel.savePersonalPhone(phone)
+                                    },
+                                    onLogSmsSent = { partyId, partyName, phone, tplType, body, channel, amt, due, senderRole ->
                                         viewModel.recordSmsLog(
                                             partyId = partyId,
                                             partyName = partyName,
@@ -658,7 +709,8 @@ private fun AuthenticatedShell(
                                             messageBody = body,
                                             deliveryChannel = channel,
                                             relatedAmountPaisa = amt,
-                                            balanceDuePaisa = due
+                                            balanceDuePaisa = due,
+                                            senderRole = senderRole
                                         )
                                     },
                                     onBack = { navController.popBackStack() }
